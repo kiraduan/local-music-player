@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
+import 'ai_playlist_page.dart';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await JustAudioBackground.init(
@@ -162,7 +164,7 @@ class MusicApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF0F766E); // teal
+    const seed = Color(0xFF3A5FA8); // deep space blue (Altitude palette)
     return MaterialApp(
       title: '本地音乐',
       theme: ThemeData(
@@ -259,6 +261,17 @@ class _HomePageState extends State<HomePage> {
         title: const Text('本地音乐'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.auto_awesome),
+            tooltip: 'AI 歌单',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => AiPlaylistPage(library: _songs),
+                ),
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '重新扫描',
             onPressed: _state == _LoadState.loading ? null : _load,
@@ -327,6 +340,7 @@ class _HomePageState extends State<HomePage> {
           );
         }
         return ListView.builder(
+          padding: const EdgeInsets.symmetric(vertical: 8),
           itemCount: _songs.length,
           itemBuilder: (context, index) {
             final song = _songs[index];
@@ -336,10 +350,13 @@ class _HomePageState extends State<HomePage> {
                 _currentIndex! < controller.queue.length &&
                 controller.queue[_currentIndex!].id == song.id &&
                 identical(controller.queue, _songs);
-            return SongTile(
-              song: song,
-              isCurrent: isCurrent,
-              onTap: () => _playAt(index),
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: SongTile(
+                song: song,
+                isCurrent: isCurrent,
+                onTap: () => _playAt(index),
+              ),
             );
           },
         );
@@ -365,6 +382,7 @@ class SongTile extends StatelessWidget {
     return ListTile(
       selected: isCurrent,
       selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.35),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       leading: ArtworkView(song: song, size: 48, radius: 8),
       title: Text(
         song.title,
@@ -528,7 +546,7 @@ class PlayPauseButton extends StatelessWidget {
         final state = snapshot.data;
         final playing = state?.playing ?? false;
         final processing = state?.processingState ?? ProcessingState.idle;
-// Only the initial load shows a spinner. A seek makes ExoPlayer
+        // Only the initial load shows a spinner. A seek makes ExoPlayer
         // report a brief buffering state; swapping the button to a spinner
         // for that moment made the control row flash on every seek.
         if (processing == ProcessingState.loading) {
@@ -628,9 +646,23 @@ class _PlayerPageState extends State<PlayerPage>
   Widget build(BuildContext context) {
     final player = controller.player;
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: const Text('正在播放')),
-      body: StreamBuilder<int?>(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [scheme.primaryContainer, scheme.surface],
+          stops: const [0.0, 0.8],
+        ),
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('正在播放'),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+        ),
+        body: StreamBuilder<int?>(
         stream: player.currentIndexStream,
         builder: (context, snapshot) {
           final song = controller.currentSong;
@@ -732,6 +764,7 @@ class _PlayerPageState extends State<PlayerPage>
             ),
           );
         },
+        ),
       ),
     );
   }
