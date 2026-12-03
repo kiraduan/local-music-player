@@ -150,6 +150,13 @@ String formatDuration(Duration d) {
 // App
 // ---------------------------------------------------------------------------
 
+// Material 3's official Android page transition (fade forwards).
+const _androidTransitions = PageTransitionsTheme(
+  builders: <TargetPlatform, PageTransitionsBuilder>{
+    TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+  },
+);
+
 class MusicApp extends StatelessWidget {
   const MusicApp({super.key});
 
@@ -161,6 +168,7 @@ class MusicApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: seed),
+        pageTransitionsTheme: _androidTransitions,
       ),
       darkTheme: ThemeData(
         useMaterial3: true,
@@ -168,6 +176,7 @@ class MusicApp extends StatelessWidget {
           seedColor: seed,
           brightness: Brightness.dark,
         ),
+        pageTransitionsTheme: _androidTransitions,
       ),
       themeMode: ThemeMode.system,
       home: const HomePage(),
@@ -461,7 +470,13 @@ class MiniPlayer extends StatelessWidget {
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Row(
                   children: [
-                    ArtworkView(song: song, size: 44, radius: 8),
+                    Hero(
+                      tag: 'artwork_${song.id}',
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: ArtworkView(song: song, size: 44, radius: 8),
+                      ),
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -526,7 +541,20 @@ class PlayPauseButton extends StatelessWidget {
         }
         return IconButton(
           iconSize: size,
-          icon: Icon(playing ? Icons.pause_circle_filled : Icons.play_circle_filled),
+          icon: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(scale: animation, child: child),
+            ),
+            child: Icon(
+              playing
+                  ? Icons.pause_circle_filled
+                  : Icons.play_circle_filled,
+              key: ValueKey<bool>(playing),
+              size: size,
+            ),
+          ),
           onPressed: () async {
             if (processing == ProcessingState.completed) {
               await player.seek(Duration.zero);
@@ -562,14 +590,34 @@ class PlayerPage extends StatelessWidget {
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Column(
-                children: [
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 300),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale:
+                        Tween<double>(begin: 0.96, end: 1.0).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: Column(
+                  key: ValueKey(song.id),
+                  children: [
                   const SizedBox(height: 12),
                   Flexible(
                     child: Center(
                       child: AspectRatio(
                         aspectRatio: 1,
-                        child: ArtworkView(song: song, size: 400, radius: 24),
+                        child: Hero(
+                          tag: 'artwork_${song.id}',
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child:
+                                ArtworkView(song: song, size: 400, radius: 24),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -614,7 +662,8 @@ class PlayerPage extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 24),
-                ],
+                  ],
+                ),
               ),
             ),
           );
