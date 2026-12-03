@@ -744,8 +744,33 @@ class SeekBar extends StatefulWidget {
 
 class _SeekBarState extends State<SeekBar> {
   // While the user drags, the thumb follows the finger (not the position
-  // stream) and the seek is committed once, on release.
+  // stream) and the seek is committed once, on release. After release the
+  // thumb keeps showing the released position until the position stream
+  // catches up to it — handing over immediately made the thumb jump once
+  // when the (stale) stream position took over.
   double? _dragMs;
+  double? _settleMs;
+  StreamSubscription<Duration>? _posSub;
+  Timer? _settleTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _posSub = controller.player.positionStream.listen((pos) {
+      final target = _settleMs;
+      if (target != null && (pos.inMilliseconds - target).abs() < 750) {
+        _settleTimer?.cancel();
+        if (mounted) setState(() => _settleMs = null);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _settleTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -765,23 +790,38 @@ class _SeekBarState extends State<SeekBar> {
                 : position.inMilliseconds
                     .clamp(0, duration.inMilliseconds)
                     .toDouble();
-            final valueMs = _dragMs ?? streamMs;
+            final valueMs = _dragMs ?? _settleMs ?? streamMs;
             return Column(
               children: [
                 Slider(
                   value: valueMs,
                   min: 0,
                   max: maxMs <= 0 ? 1 : maxMs,
+                  onChangeStart: maxMs <= 0
+                      ? null
+                      : (v) {
+                          _settleTimer?.cancel();
+                          setState(() {
+                            _settleMs = null;
+                            _dragMs = v;
+                          });
+                        },
                   onChanged: maxMs <= 0
                       ? null
                       : (v) => setState(() => _dragMs = v),
                   onChangeEnd: maxMs <= 0
                       ? null
-                      : (v) async {
-                          await player.seek(
-                            Duration(milliseconds: v.round()),
-                          );
-                          if (mounted) setState(() => _dragMs = null);
+                      : (v) {
+                          setState(() {
+                            _dragMs = null;
+                            _settleMs = v;
+                          });
+                          _settleTimer?.cancel();
+                          _settleTimer =
+                              Timer(const Duration(milliseconds: 1500), () {
+                            if (mounted) setState(() => _settleMs = null);
+                          });
+                          player.seek(Duration(milliseconds: v.round()));
                         },
                 ),
                 Padding(
