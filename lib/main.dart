@@ -170,6 +170,7 @@ class MusicApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: seed),
+        fontFamily: 'Allo',
         pageTransitionsTheme: _androidTransitions,
       ),
       darkTheme: ThemeData(
@@ -178,6 +179,7 @@ class MusicApp extends StatelessWidget {
           seedColor: seed,
           brightness: Brightness.dark,
         ),
+        fontFamily: 'Allo',
         pageTransitionsTheme: _androidTransitions,
       ),
       themeMode: ThemeMode.system,
