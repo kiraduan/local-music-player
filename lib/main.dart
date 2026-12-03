@@ -528,8 +528,10 @@ class PlayPauseButton extends StatelessWidget {
         final state = snapshot.data;
         final playing = state?.playing ?? false;
         final processing = state?.processingState ?? ProcessingState.idle;
-        if (processing == ProcessingState.loading ||
-            processing == ProcessingState.buffering) {
+// Only the initial load shows a spinner. A seek makes ExoPlayer
+        // report a brief buffering state; swapping the button to a spinner
+        // for that moment made the control row flash on every seek.
+        if (processing == ProcessingState.loading) {
           return SizedBox(
             width: size,
             height: size,
