@@ -2,7 +2,7 @@ name: musicplayer
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.3.0+6
+version: 1.3.1+7
 
 environment:
   sdk: ^3.14.0
@@ -24,3 +24,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Allo
+      fonts:
+        - asset: assets/fonts/Allo-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Allo-Medium.otf
+          weight: 500
+        - asset: assets/fonts/Allo-SemiBold.otf
+          weight: 600
+        - asset: assets/fonts/Allo-Bold.otf
+          weight: 700
