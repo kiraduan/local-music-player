@@ -571,8 +571,56 @@ class PlayPauseButton extends StatelessWidget {
   }
 }
 
-class PlayerPage extends StatelessWidget {
+class PlayerPage extends StatefulWidget {
   const PlayerPage({super.key});
+
+  @override
+  State<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends State<PlayerPage>
+    with SingleTickerProviderStateMixin {
+  // Pull down on the artwork to dismiss the page (mainstream-player gesture).
+  double _dragOffset = 0;
+  double _snapStart = 0;
+  late final AnimationController _snapBack;
+
+  @override
+  void initState() {
+    super.initState();
+    _snapBack = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    )..addListener(() {
+        setState(() {
+          _dragOffset =
+              _snapStart * (1 - Curves.easeOut.transform(_snapBack.value));
+        });
+      });
+  }
+
+  @override
+  void dispose() {
+    _snapBack.dispose();
+    super.dispose();
+  }
+
+  void _onArtworkDragUpdate(DragUpdateDetails details) {
+    if (_snapBack.isAnimating) _snapBack.stop();
+    setState(() {
+      _dragOffset = (_dragOffset + details.delta.dy).clamp(0.0, 400.0);
+    });
+  }
+
+  void _onArtworkDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (_dragOffset > 110 || velocity > 650) {
+      Navigator.of(context).pop();
+      return;
+    }
+    _snapStart = _dragOffset;
+    _snapBack.forward(from: 0);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -587,82 +635,96 @@ class PlayerPage extends StatelessWidget {
           if (song == null) {
             return const Center(child: Text('暂无正在播放的歌曲'));
           }
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale:
-                        Tween<double>(begin: 0.96, end: 1.0).animate(animation),
-                    child: child,
+          // Fixed artwork size: the cover can no longer be resized (and made
+          // to jitter) by height changes in the seek bar below it.
+          final artSize =
+              (MediaQuery.sizeOf(context).width - 56).clamp(0.0, 360.0);
+          return Transform.translate(
+            offset: Offset(0, _dragOffset),
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.96, end: 1.0)
+                          .animate(animation),
+                      child: child,
+                    ),
                   ),
-                ),
-                child: Column(
-                  key: ValueKey(song.id),
-                  children: [
-                  const SizedBox(height: 12),
-                  Flexible(
-                    child: Center(
-                      child: AspectRatio(
-                        aspectRatio: 1,
-                        child: Hero(
-                          tag: 'artwork_${song.id}',
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child:
-                                ArtworkView(song: song, size: 400, radius: 24),
+                  child: Column(
+                    key: ValueKey(song.id),
+                    children: [
+                      const SizedBox(height: 12),
+                      Center(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onVerticalDragUpdate: _onArtworkDragUpdate,
+                          onVerticalDragEnd: _onArtworkDragEnd,
+                          child: SizedBox(
+                            width: artSize,
+                            height: artSize,
+                            child: Hero(
+                              tag: 'artwork_${song.id}',
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: ArtworkView(
+                                  song: song,
+                                  size: artSize,
+                                  radius: 24,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  Text(
-                    song.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    song.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 20),
-                  const SeekBar(),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      const ShuffleButton(),
-                      IconButton(
-                        iconSize: 40,
-                        icon: const Icon(Icons.skip_previous),
-                        onPressed: () => player.seekToPrevious(),
+                      const SizedBox(height: 28),
+                      Text(
+                        song.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineSmall,
                       ),
-                      const PlayPauseButton(size: 64),
-                      IconButton(
-                        iconSize: 40,
-                        icon: const Icon(Icons.skip_next),
-                        onPressed: () => player.seekToNext(),
+                      const SizedBox(height: 6),
+                      Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(color: scheme.onSurfaceVariant),
                       ),
-                      const RepeatButton(),
+                      const SizedBox(height: 20),
+                      const SizedBox(height: 78, child: SeekBar()),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          const ShuffleButton(),
+                          IconButton(
+                            iconSize: 40,
+                            icon: const Icon(Icons.skip_previous),
+                            onPressed: () => player.seekToPrevious(),
+                          ),
+                          const PlayPauseButton(size: 64),
+                          IconButton(
+                            iconSize: 40,
+                            icon: const Icon(Icons.skip_next),
+                            onPressed: () => player.seekToNext(),
+                          ),
+                          const RepeatButton(),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
                     ],
                   ),
-                  const SizedBox(height: 24),
-                  ],
                 ),
               ),
             ),
@@ -673,8 +735,17 @@ class PlayerPage extends StatelessWidget {
   }
 }
 
-class SeekBar extends StatelessWidget {
+class SeekBar extends StatefulWidget {
   const SeekBar({super.key});
+
+  @override
+  State<SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<SeekBar> {
+  // While the user drags, the thumb follows the finger (not the position
+  // stream) and the seek is committed once, on release.
+  double? _dragMs;
 
   @override
   Widget build(BuildContext context) {
@@ -689,9 +760,12 @@ class SeekBar extends StatelessWidget {
           builder: (context, posSnap) {
             final position = posSnap.data ?? Duration.zero;
             final maxMs = duration.inMilliseconds.toDouble();
-            final valueMs = maxMs <= 0
+            final streamMs = maxMs <= 0
                 ? 0.0
-                : position.inMilliseconds.clamp(0, duration.inMilliseconds).toDouble();
+                : position.inMilliseconds
+                    .clamp(0, duration.inMilliseconds)
+                    .toDouble();
+            final valueMs = _dragMs ?? streamMs;
             return Column(
               children: [
                 Slider(
@@ -700,9 +774,15 @@ class SeekBar extends StatelessWidget {
                   max: maxMs <= 0 ? 1 : maxMs,
                   onChanged: maxMs <= 0
                       ? null
-                      : (v) => player.seek(
+                      : (v) => setState(() => _dragMs = v),
+                  onChangeEnd: maxMs <= 0
+                      ? null
+                      : (v) async {
+                          await player.seek(
                             Duration(milliseconds: v.round()),
-                          ),
+                          );
+                          if (mounted) setState(() => _dragMs = null);
+                        },
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -710,7 +790,9 @@ class SeekBar extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        formatDuration(position),
+                        formatDuration(
+                          Duration(milliseconds: valueMs.round()),
+                        ),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       Text(
