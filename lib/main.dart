@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -661,125 +662,363 @@ class _PlayerPageState extends State<PlayerPage>
   @override
   Widget build(BuildContext context) {
     final player = controller.player;
-    final scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [scheme.primaryContainer, scheme.surface],
-          stops: const [0.0, 0.8],
-        ),
-      ),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: const Text('正在播放'),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-        ),
-        body: StreamBuilder<int?>(
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: StreamBuilder<int?>(
         stream: player.currentIndexStream,
         builder: (context, snapshot) {
           final song = controller.currentSong;
           if (song == null) {
-            return const Center(child: Text('暂无正在播放的歌曲'));
+            return const Center(
+              child: Text(
+                '暂无正在播放的歌曲',
+                style: TextStyle(color: Colors.white),
+              ),
+            );
           }
-          // Fixed artwork size: the cover can no longer be resized (and made
-          // to jitter) by height changes in the seek bar below it.
-          final artSize =
-              (MediaQuery.sizeOf(context).width - 56).clamp(0.0, 360.0);
-          return Transform.translate(
-            offset: Offset(0, _dragOffset),
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(begin: 0.96, end: 1.0)
-                          .animate(animation),
-                      child: child,
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragUpdate: _onArtworkDragUpdate,
+            onVerticalDragEnd: _onArtworkDragEnd,
+            child: Transform.translate(
+              offset: Offset(0, _dragOffset),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Immersive full-bleed cover art, crossfading on track change.
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 450),
+                    switchInCurve: Curves.easeOut,
+                    switchOutCurve: Curves.easeIn,
+                    child: _FullBleedArtwork(
+                      key: ValueKey(song.id),
+                      song: song,
                     ),
                   ),
-                  child: Column(
-                    key: ValueKey(song.id),
-                    children: [
-                      const SizedBox(height: 12),
-                      Center(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onVerticalDragUpdate: _onArtworkDragUpdate,
-                          onVerticalDragEnd: _onArtworkDragEnd,
-                          child: SizedBox(
-                            width: artSize,
-                            height: artSize,
-                            child: Hero(
-                              tag: 'artwork_${song.id}',
-                              child: Material(
-                                type: MaterialType.transparency,
-                                child: ArtworkView(
-                                  song: song,
-                                  size: artSize,
-                                  radius: 24,
-                                ),
-                              ),
-                            ),
+                  // Legibility gradient: darker at the very top and bottom.
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x59000000),
+                          Color(0x00000000),
+                          Color(0x40000000),
+                          Color(0xB8000000),
+                        ],
+                        stops: [0.0, 0.3, 0.62, 1.0],
+                      ),
+                    ),
+                  ),
+                  SafeArea(
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                          child: Row(
+                            children: [
+                              _ArtistPill(artist: song.artist),
+                              const Spacer(),
+                              const _GlassShuffleButton(),
+                              const SizedBox(width: 10),
+                              const _GlassRepeatButton(),
+                            ],
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 28),
-                      Text(
-                        song.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        song.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                      const SizedBox(height: 20),
-                      const SizedBox(height: 78, child: SeekBar()),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          const ShuffleButton(),
-                          IconButton(
-                            iconSize: 40,
-                            icon: const Icon(Icons.skip_previous),
-                            onPressed: () => player.seekToPrevious(),
+                        const Spacer(),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 28),
+                          child: Column(
+                            children: [
+                              Text(
+                                song.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                song.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 15.5,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              const SeekBar(),
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  _GlassCircleButton(
+                                    size: 58,
+                                    icon: Icons.skip_previous,
+                                    onPressed: () => player.seekToPrevious(),
+                                  ),
+                                  const SizedBox(width: 22),
+                                  const _GlassPlayPauseButton(size: 78),
+                                  const SizedBox(width: 22),
+                                  _GlassCircleButton(
+                                    size: 58,
+                                    icon: Icons.skip_next,
+                                    onPressed: () => player.seekToNext(),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 26),
+                            ],
                           ),
-                          const PlayPauseButton(size: 64),
-                          IconButton(
-                            iconSize: 40,
-                            icon: const Icon(Icons.skip_next),
-                            onPressed: () => player.seekToNext(),
-                          ),
-                          const RepeatButton(),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Immersive player pieces (v1.3.3): full-bleed artwork + frosted-glass chrome,
+// after the bencho.dev animated player Duan liked (draft approved 2026-12-04).
+// ---------------------------------------------------------------------------
+
+class _FullBleedArtwork extends StatelessWidget {
+  final Song song;
+
+  const _FullBleedArtwork({super.key, required this.song});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: MediaLibrary.artwork(song),
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          return Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+          );
+        }
+        return const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF3A5FA8), Color(0xFF10182E)],
+            ),
+          ),
+          child: Center(
+            child: Icon(
+              Icons.music_note,
+              size: 120,
+              color: Color(0x3DFFFFFF),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _GlassCircleButton extends StatelessWidget {
+  final double size;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final bool active;
+
+  const _GlassCircleButton({
+    required this.size,
+    required this.icon,
+    required this.onPressed,
+    this.active = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipOval(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: Material(
+          color: Colors.white.withValues(alpha: active ? 0.34 : 0.16),
+          shape: const CircleBorder(
+            side: BorderSide(color: Color(0x33FFFFFF)),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Icon(
+                icon,
+                color: Colors.white,
+                size: size * 0.52,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassPlayPauseButton extends StatelessWidget {
+  final double size;
+
+  const _GlassPlayPauseButton({required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    final player = controller.player;
+    return StreamBuilder<PlayerState>(
+      stream: player.playerStateStream,
+      builder: (context, snapshot) {
+        final state = snapshot.data;
+        final playing = state?.playing ?? false;
+        final processing = state?.processingState ?? ProcessingState.idle;
+        if (processing == ProcessingState.loading) {
+          return SizedBox(
+            width: size,
+            height: size,
+            child: const Padding(
+              padding: EdgeInsets.all(22),
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: Colors.white,
+              ),
+            ),
+          );
+        }
+        return _GlassCircleButton(
+          size: size,
+          icon: playing ? Icons.pause : Icons.play_arrow,
+          onPressed: () async {
+            if (processing == ProcessingState.completed) {
+              await player.seek(Duration.zero);
+            }
+            if (playing) {
+              await player.pause();
+            } else {
+              await player.play();
+            }
+          },
+        );
+      },
+    );
+  }
+}
+
+class _GlassShuffleButton extends StatelessWidget {
+  const _GlassShuffleButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final player = controller.player;
+    return StreamBuilder<bool>(
+      stream: player.shuffleModeEnabledStream,
+      builder: (context, snapshot) {
+        final enabled = snapshot.data ?? false;
+        return _GlassCircleButton(
+          size: 42,
+          icon: Icons.shuffle,
+          active: enabled,
+          onPressed: () => player.setShuffleModeEnabled(!enabled),
+        );
+      },
+    );
+  }
+}
+
+class _GlassRepeatButton extends StatelessWidget {
+  const _GlassRepeatButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final player = controller.player;
+    return StreamBuilder<LoopMode>(
+      stream: player.loopModeStream,
+      builder: (context, snapshot) {
+        final mode = snapshot.data ?? LoopMode.off;
+        final (icon, active) = switch (mode) {
+          LoopMode.off => (Icons.repeat, false),
+          LoopMode.all => (Icons.repeat, true),
+          LoopMode.one => (Icons.repeat_one, true),
+        };
+        return _GlassCircleButton(
+          size: 42,
+          icon: icon,
+          active: active,
+          onPressed: () {
+            final next = switch (mode) {
+              LoopMode.off => LoopMode.all,
+              LoopMode.all => LoopMode.one,
+              LoopMode.one => LoopMode.off,
+            };
+            player.setLoopMode(next);
+          },
+        );
+      },
+    );
+  }
+}
+
+class _ArtistPill extends StatelessWidget {
+  final String artist;
+
+  const _ArtistPill({required this.artist});
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 190),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: const Color(0x33FFFFFF)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircleAvatar(
+                radius: 13,
+                backgroundColor: Color(0x3DFFFFFF),
+                child: Icon(Icons.music_note, size: 15, color: Colors.white),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -842,10 +1081,27 @@ class _SeekBarState extends State<SeekBar> {
                     .clamp(0, duration.inMilliseconds)
                     .toDouble();
             final valueMs = _dragMs ?? _settleMs ?? streamMs;
+            final remaining = duration - Duration(milliseconds: valueMs.round());
+            final labelStyle = Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: Colors.white70);
             return Column(
               children: [
-                Slider(
-                  value: valueMs,
+                SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: const Color(0x3DFFFFFF),
+                    thumbColor: Colors.white,
+                    overlayColor: const Color(0x1FFFFFFF),
+                    trackHeight: 3,
+                    thumbShape:
+                        const RoundSliderThumbShape(enabledThumbRadius: 7),
+                    overlayShape:
+                        const RoundSliderOverlayShape(overlayRadius: 14),
+                  ),
+                  child: Slider(
+                    value: valueMs,
                   min: 0,
                   max: maxMs <= 0 ? 1 : maxMs,
                   onChangeStart: maxMs <= 0
@@ -874,6 +1130,7 @@ class _SeekBarState extends State<SeekBar> {
                           });
                           player.seek(Duration(milliseconds: v.round()));
                         },
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -884,11 +1141,11 @@ class _SeekBarState extends State<SeekBar> {
                         formatDuration(
                           Duration(milliseconds: valueMs.round()),
                         ),
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: labelStyle,
                       ),
                       Text(
-                        formatDuration(duration),
-                        style: Theme.of(context).textTheme.bodySmall,
+                        '-${formatDuration(remaining.isNegative ? Duration.zero : remaining)}',
+                        style: labelStyle,
                       ),
                     ],
                   ),
