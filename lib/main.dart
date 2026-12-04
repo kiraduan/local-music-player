@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -146,14 +147,20 @@ final PlayerController controller = PlayerController();
 
 class AppSettings {
   static const _kMiniBarStyle = 'mini_bar_style';
+  static const _kUiStyle = 'ui_style';
 
   /// 'a' = floating frosted-glass capsule, 'b' = bottom indigo gradient bar.
   static String miniBarStyle = 'a';
+
+  /// 'classic' = the v1.3.6 look (ripple player), 'md3e' = Material 3
+  /// Expressive (wavy seek bar, chunky shapes, solid indigo backdrop).
+  static String uiStyle = 'classic';
 
   static Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       miniBarStyle = prefs.getString(_kMiniBarStyle) ?? 'a';
+      uiStyle = prefs.getString(_kUiStyle) ?? 'classic';
     } catch (_) {
       // Keep the default when storage is unavailable.
     }
@@ -164,6 +171,16 @@ class AppSettings {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kMiniBarStyle, value);
+    } catch (_) {
+      // Non-fatal: the choice still applies for this session.
+    }
+  }
+
+  static Future<void> setUiStyle(String value) async {
+    uiStyle = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kUiStyle, value);
     } catch (_) {
       // Non-fatal: the choice still applies for this session.
     }
@@ -446,10 +463,13 @@ class SongTile extends StatelessWidget {
     final cardColor = isCurrent
         ? scheme.primaryContainer.withValues(alpha: isDark ? 0.45 : 0.55)
         : (isDark ? scheme.surfaceContainerLow : Colors.white);
+    // MD3E style: extra-large expressive corners on cards and covers.
+    final md3e = AppSettings.uiStyle == 'md3e';
+    final cardRadius = md3e ? 28.0 : 20.0;
     return Container(
       decoration: BoxDecoration(
         color: cardColor,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(cardRadius),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
@@ -459,11 +479,11 @@ class SongTile extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(cardRadius),
         child: ListTile(
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          leading: ArtworkView(song: song, size: 64, radius: 12),
+          leading: ArtworkView(song: song, size: 64, radius: md3e ? 18 : 12),
           title: Text(
             song.title,
             maxLines: 1,
@@ -809,10 +829,44 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final style = AppSettings.miniBarStyle;
+    final uiStyle = AppSettings.uiStyle;
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+            child: Text(
+              '界面风格',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: scheme.primary,
+              ),
+            ),
+          ),
+          RadioListTile<String>(
+            value: 'classic',
+            groupValue: uiStyle,
+            title: const Text('现在的风格'),
+            subtitle: const Text('波纹背景播放页'),
+            onChanged: (v) async {
+              if (v == null) return;
+              await AppSettings.setUiStyle(v);
+              if (mounted) setState(() {});
+            },
+          ),
+          RadioListTile<String>(
+            value: 'md3e',
+            groupValue: uiStyle,
+            title: const Text('MD3E'),
+            subtitle: const Text('Material 3 Expressive：波浪进度条、大块按钮、纯色背景'),
+            onChanged: (v) async {
+              if (v == null) return;
+              await AppSettings.setUiStyle(v);
+              if (mounted) setState(() {});
+            },
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
             child: Text(
@@ -965,6 +1019,7 @@ class _PlayerPageState extends State<PlayerPage>
   @override
   Widget build(BuildContext context) {
     final player = controller.player;
+    final md3e = AppSettings.uiStyle == 'md3e';
     return Scaffold(
       backgroundColor: Colors.black,
       body: StreamBuilder<int?>(
@@ -990,9 +1045,20 @@ class _PlayerPageState extends State<PlayerPage>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Liquid-metal ripple shader background (v1.3.6), after the
-                  // MetalForge ripple draft Duan approved 2026-12-04.
-                  const RippleBackground(),
+                  // Background: classic = liquid-metal ripple shader (v1.3.6);
+                  // MD3E = solid expressive indigo (draft approved 2026-12-04).
+                  if (md3e)
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFF2C2CA6), Color(0xFF17175C)],
+                        ),
+                      ),
+                    )
+                  else
+                    const RippleBackground(),
                   // Soft legibility gradient at the very top and bottom.
                   const DecoratedBox(
                     decoration: BoxDecoration(
@@ -1027,12 +1093,15 @@ class _PlayerPageState extends State<PlayerPage>
                               _GlassCircleButton(
                                 size: 46,
                                 icon: Icons.more_horiz,
-                                onPressed: () {
-                                  Navigator.of(context).push(
+                                onPressed: () async {
+                                  await Navigator.of(context).push(
                                     MaterialPageRoute(
                                       builder: (_) => const SettingsPage(),
                                     ),
                                   );
+                                  // A style switch in Settings restyles
+                                  // this page immediately on return.
+                                  if (mounted) setState(() {});
                                 },
                               ),
                             ],
@@ -1058,6 +1127,7 @@ class _PlayerPageState extends State<PlayerPage>
                               key: ValueKey(song.id),
                               song: song,
                               size: coverSize,
+                              radius: md3e ? 38 : 26,
                             ),
                           ),
                           const Spacer(),
@@ -1066,32 +1136,45 @@ class _PlayerPageState extends State<PlayerPage>
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Colors.white,
-                              fontSize: 26,
-                              fontWeight: FontWeight.w700,
+                              fontSize: md3e ? 33 : 26,
+                              fontWeight:
+                                  md3e ? FontWeight.w800 : FontWeight.w700,
                             ),
                           ),
                           const SizedBox(height: 12),
                           _ArtistPill(artist: song.artist),
                           const SizedBox(height: 14),
-                          const SeekBar(),
+                          md3e ? const WavySeekBar() : const SeekBar(),
                           const SizedBox(height: 10),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               const _GlassShuffleButton(),
-                              _GlassCircleButton(
-                                size: 56,
-                                icon: Icons.skip_previous,
-                                onPressed: () => player.seekToPrevious(),
-                              ),
-                              const _SolidPlayPauseButton(size: 76),
-                              _GlassCircleButton(
-                                size: 56,
-                                icon: Icons.skip_next,
-                                onPressed: () => player.seekToNext(),
-                              ),
+                              if (md3e)
+                                _GlassPillButton(
+                                  icon: Icons.skip_previous,
+                                  onPressed: () => player.seekToPrevious(),
+                                )
+                              else
+                                _GlassCircleButton(
+                                  size: 56,
+                                  icon: Icons.skip_previous,
+                                  onPressed: () => player.seekToPrevious(),
+                                ),
+                              _SolidPlayPauseButton(size: md3e ? 84 : 76),
+                              if (md3e)
+                                _GlassPillButton(
+                                  icon: Icons.skip_next,
+                                  onPressed: () => player.seekToNext(),
+                                )
+                              else
+                                _GlassCircleButton(
+                                  size: 56,
+                                  icon: Icons.skip_next,
+                                  onPressed: () => player.seekToNext(),
+                                ),
                               const _GlassRepeatButton(),
                             ],
                           ),
@@ -1203,8 +1286,14 @@ class _RipplePainter extends CustomPainter {
 class _CoverCard extends StatelessWidget {
   final Song song;
   final double size;
+  final double radius;
 
-  const _CoverCard({super.key, required this.song, required this.size});
+  const _CoverCard({
+    super.key,
+    required this.song,
+    required this.size,
+    this.radius = 26,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1212,7 +1301,7 @@ class _CoverCard extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(radius),
         boxShadow: const [
           BoxShadow(
             color: Color(0x66000000),
@@ -1222,7 +1311,7 @@ class _CoverCard extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(radius),
         child: FutureBuilder<Uint8List?>(
           future: MediaLibrary.artwork(song),
           builder: (context, snapshot) {
@@ -1291,6 +1380,39 @@ class _GlassCircleButton extends StatelessWidget {
                 color: Colors.white,
                 size: size * 0.52,
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// MD3E transport button: a wide frosted-glass pill instead of a circle.
+class _GlassPillButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  const _GlassPillButton({required this.icon, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: Material(
+          color: Colors.white.withValues(alpha: 0.16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+            side: const BorderSide(color: Color(0x33FFFFFF)),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            child: SizedBox(
+              width: 74,
+              height: 56,
+              child: Icon(icon, color: Colors.white, size: 30),
             ),
           ),
         ),
@@ -1448,6 +1570,285 @@ class _ArtistPill extends StatelessWidget {
       ),
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// MD3E wavy seek bar (v1.3.7): the Material 3 Expressive signature slider —
+// a sine-wave track that flows while music plays and flattens when paused,
+// with a chunky pill thumb. Same drag/settle contract as SeekBar: the thumb
+// follows the finger while dragging, the seek commits once on release, and
+// after release the thumb holds the released position until the position
+// stream catches up.
+// ---------------------------------------------------------------------------
+
+class WavySeekBar extends StatefulWidget {
+  const WavySeekBar({super.key});
+
+  @override
+  State<WavySeekBar> createState() => _WavySeekBarState();
+}
+
+class _WavySeekBarState extends State<WavySeekBar> {
+  double? _dragMs;
+  double? _settleMs;
+  StreamSubscription<Duration>? _posSub;
+  Timer? _settleTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _posSub = controller.player.positionStream.listen((pos) {
+      final target = _settleMs;
+      if (target != null && (pos.inMilliseconds - target).abs() < 750) {
+        _settleTimer?.cancel();
+        if (mounted) setState(() => _settleMs = null);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _settleTimer?.cancel();
+    super.dispose();
+  }
+
+  void _commitSeek(double ms) {
+    final player = controller.player;
+    setState(() {
+      _dragMs = null;
+      _settleMs = ms;
+    });
+    _settleTimer?.cancel();
+    _settleTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _settleMs = null);
+    });
+    player.seek(Duration(milliseconds: ms.round()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = controller.player;
+    return StreamBuilder<Duration?>(
+      stream: player.durationStream,
+      builder: (context, durSnap) {
+        final duration = durSnap.data ?? controller.currentSong?.duration ??
+            Duration.zero;
+        return StreamBuilder<Duration>(
+          stream: player.positionStream,
+          builder: (context, posSnap) {
+            final position = posSnap.data ?? Duration.zero;
+            final maxMs = duration.inMilliseconds.toDouble();
+            final streamMs = maxMs <= 0
+                ? 0.0
+                : position.inMilliseconds
+                    .clamp(0, duration.inMilliseconds)
+                    .toDouble();
+            final valueMs = _dragMs ?? _settleMs ?? streamMs;
+            final remaining =
+                duration - Duration(milliseconds: valueMs.round());
+            final labelStyle = Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: Colors.white70);
+            return Column(
+              children: [
+                StreamBuilder<PlayerState>(
+                  stream: player.playerStateStream,
+                  builder: (context, stateSnap) {
+                    final playing = stateSnap.data?.playing ?? false;
+                    return LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = constraints.maxWidth;
+                        double msFromDx(double dx) => maxMs <= 0
+                            ? 0.0
+                            : (dx / width).clamp(0.0, 1.0) * maxMs;
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onHorizontalDragStart: maxMs <= 0
+                              ? null
+                              : (d) {
+                                  _settleTimer?.cancel();
+                                  setState(() {
+                                    _settleMs = null;
+                                    _dragMs = msFromDx(d.localPosition.dx);
+                                  });
+                                },
+                          onHorizontalDragUpdate: maxMs <= 0
+                              ? null
+                              : (d) => setState(
+                                    () => _dragMs = msFromDx(d.localPosition.dx),
+                                  ),
+                          onHorizontalDragEnd: maxMs <= 0
+                              ? null
+                              : (_) {
+                                  final target = _dragMs;
+                                  if (target != null) _commitSeek(target);
+                                },
+                          onTapDown: maxMs <= 0
+                              ? null
+                              : (d) => _commitSeek(msFromDx(d.localPosition.dx)),
+                          child: SizedBox(
+                            height: 46,
+                            child: _WavyTrack(
+                              progress: maxMs <= 0 ? 0 : valueMs / maxMs,
+                              playing: playing,
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        formatDuration(
+                          Duration(milliseconds: valueMs.round()),
+                        ),
+                        style: labelStyle,
+                      ),
+                      Text(
+                        '-${formatDuration(remaining.isNegative ? Duration.zero : remaining)}',
+                        style: labelStyle,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _WavyTrack extends StatefulWidget {
+  final double progress;
+  final bool playing;
+
+  const _WavyTrack({required this.progress, required this.playing});
+
+  @override
+  State<_WavyTrack> createState() => _WavyTrackState();
+}
+
+class _WavyTrackState extends State<_WavyTrack>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _tick;
+  double _phase = 0;
+  double _amp = 1.5;
+  double _flow = 0.18; // lerps toward 1.0 playing / 0.18 paused
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    )..addListener(() {
+        final target = widget.playing ? 1.0 : 0.18;
+        _flow += (target - _flow) * 0.05;
+        setState(() {
+          _amp = 1.5 + 4.0 * _flow;
+          _phase += 2.4 * _flow;
+        });
+      });
+    _tick.repeat();
+  }
+
+  @override
+  void dispose() {
+    _tick.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _WavySeekPainter(
+        progress: widget.progress,
+        phase: _phase,
+        amp: _amp,
+      ),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _WavySeekPainter extends CustomPainter {
+  final double progress;
+  final double phase;
+  final double amp;
+
+  const _WavySeekPainter({
+    required this.progress,
+    required this.phase,
+    required this.amp,
+  });
+
+  static const _wavelength = 46.0;
+
+  double _waveY(double x, double cy) =>
+      cy + amp * math.sin(2 * math.pi * (x - phase) / _wavelength);
+
+  Path _wavePath(double from, double to, double cy) {
+    final path = Path();
+    for (double x = from; x <= to; x += 3) {
+      final y = _waveY(x, cy);
+      if (x == from) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    path.lineTo(to, _waveY(to, cy));
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cy = size.height / 2;
+    final progressX = (progress * size.width).clamp(0.0, size.width);
+    canvas.drawPath(
+      _wavePath(0, size.width, cy),
+      Paint()
+        ..color = const Color(0x59FFFFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round,
+    );
+    if (progressX > 0) {
+      canvas.drawPath(
+        _wavePath(0, progressX, cy),
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.2
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+    // Chunky pill thumb riding the wave at the progress point.
+    final thumbCx =
+        math.min(math.max(progressX, 15.0), math.max(15.0, size.width - 15));
+    final thumb = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(thumbCx, _waveY(progressX, cy)),
+        width: 30,
+        height: 15,
+      ),
+      const Radius.circular(7.5),
+    );
+    canvas.drawRRect(thumb, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant _WavySeekPainter old) =>
+      old.progress != progress || old.phase != phase || old.amp != amp;
 }
 
 class SeekBar extends StatefulWidget {
