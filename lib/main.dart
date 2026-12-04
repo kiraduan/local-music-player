@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:animations/animations.dart';
 
 
 Future<void> main() async {
@@ -634,6 +635,8 @@ Widget _miniTextColumn(Song song, Color titleColor, Color artistColor) {
 
 /// Style A (Duan's pick, 2026-12-04): floating frosted-glass capsule that
 /// hovers over the list — round cover, glass surface, indigo play button.
+/// Tapping it expands the capsule into the full player page
+/// (OpenContainer morph, added at Duan's request 2026-12-04).
 class MiniPlayerCapsule extends StatelessWidget {
   const MiniPlayerCapsule({super.key});
 
@@ -647,57 +650,62 @@ class MiniPlayerCapsule extends StatelessWidget {
         if (song == null) return const SizedBox.shrink();
         final isDark = Theme.of(context).brightness == Brightness.dark;
         final scheme = Theme.of(context).colorScheme;
-        return Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(30),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
+        return OpenContainer(
+          transitionType: ContainerTransitionType.fade,
+          transitionDuration: const Duration(milliseconds: 450),
+          closedElevation: 0,
+          closedColor: Colors.transparent,
+          openColor: scheme.surface,
+          closedShape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(30)),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(30),
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-              child: Material(
-                color: isDark
-                    ? scheme.surfaceContainerHigh.withValues(alpha: 0.78)
-                    : Colors.white.withValues(alpha: 0.78),
-                child: InkWell(
-                  onTap: () => openPlayerPage(context),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        Hero(
-                          tag: 'artwork_${song.id}',
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child:
-                                ArtworkView(song: song, size: 46, radius: 23),
+          tappable: false,
+          openBuilder: (context, _) => const PlayerPage(),
+          closedBuilder: (context, open) => Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(30),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: Material(
+                  color: isDark
+                      ? scheme.surfaceContainerHigh.withValues(alpha: 0.78)
+                      : Colors.white.withValues(alpha: 0.78),
+                  child: InkWell(
+                    onTap: open,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          ArtworkView(song: song, size: 46, radius: 23),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _miniTextColumn(
+                              song,
+                              scheme.onSurface,
+                              scheme.onSurfaceVariant,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _miniTextColumn(
-                            song,
-                            scheme.onSurface,
-                            scheme.onSurfaceVariant,
+                          const SizedBox(width: 8),
+                          const _MiniPlayButton(
+                            size: 46,
+                            background: Color(0xFF3A5FA8),
+                            foreground: Colors.white,
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        const _MiniPlayButton(
-                          size: 46,
-                          background: Color(0xFF3A5FA8),
-                          foreground: Colors.white,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -711,7 +719,8 @@ class MiniPlayerCapsule extends StatelessWidget {
 }
 
 /// Style B (2026-12-04): full-width bar fixed to the bottom, deep indigo
-/// gradient echoing the player page, white text and controls.
+/// gradient echoing the player page, white text and controls. Expands into
+/// the player page with the same OpenContainer morph as style A.
 class MiniPlayerBar extends StatelessWidget {
   const MiniPlayerBar({super.key});
 
@@ -723,52 +732,60 @@ class MiniPlayerBar extends StatelessWidget {
       builder: (context, snapshot) {
         final song = controller.currentSong;
         if (song == null) return const SizedBox.shrink();
-        return Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Color(0xFF3A5FA8), Color(0xFF10182E)],
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
+        final scheme = Theme.of(context).colorScheme;
+        return OpenContainer(
+          transitionType: ContainerTransitionType.fade,
+          transitionDuration: const Duration(milliseconds: 450),
+          closedElevation: 0,
+          closedColor: Colors.transparent,
+          openColor: scheme.surface,
+          closedShape: const RoundedRectangleBorder(),
+          tappable: false,
+          openBuilder: (context, _) => const PlayerPage(),
+          closedBuilder: (context, open) => Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0xFF3A5FA8), Color(0xFF10182E)],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
             ),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: () => openPlayerPage(context),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  child: Row(
-                    children: [
-                      Hero(
-                        tag: 'artwork_${song.id}',
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: ArtworkView(song: song, size: 48, radius: 10),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: open,
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: [
+                        ArtworkView(song: song, size: 48, radius: 10),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _miniTextColumn(
+                            song,
+                            Colors.white,
+                            Colors.white70,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _miniTextColumn(
-                          song,
-                          Colors.white,
-                          Colors.white70,
+                        const _MiniPlayButton(
+                          size: 44,
+                          background: Colors.transparent,
+                          foreground: Colors.white,
                         ),
-                      ),
-                      const _MiniPlayButton(
-                        size: 44,
-                        background: Colors.transparent,
-                        foreground: Colors.white,
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.skip_next, color: Colors.white),
-                        onPressed: () => player.seekToNext(),
-                      ),
-                    ],
+                        IconButton(
+                          icon: const Icon(
+                            Icons.skip_next,
+                            color: Colors.white,
+                          ),
+                          onPressed: () => player.seekToNext(),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
