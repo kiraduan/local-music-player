@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 
 Future<void> main() async {
@@ -14,6 +15,7 @@ Future<void> main() async {
     androidNotificationChannelName: '音乐播放',
     androidNotificationOngoing: true,
   );
+  await AppSettings.load();
   runApp(const MusicApp());
 }
 
@@ -136,6 +138,42 @@ class PlayerController {
 }
 
 final PlayerController controller = PlayerController();
+
+// ---------------------------------------------------------------------------
+// Settings (persisted with SharedPreferences)
+// ---------------------------------------------------------------------------
+
+class AppSettings {
+  static const _kMiniBarStyle = 'mini_bar_style';
+
+  /// 'a' = floating frosted-glass capsule, 'b' = bottom indigo gradient bar.
+  static String miniBarStyle = 'a';
+
+  static Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      miniBarStyle = prefs.getString(_kMiniBarStyle) ?? 'a';
+    } catch (_) {
+      // Keep the default when storage is unavailable.
+    }
+  }
+
+  static Future<void> setMiniBarStyle(String value) async {
+    miniBarStyle = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kMiniBarStyle, value);
+    } catch (_) {
+      // Non-fatal: the choice still applies for this session.
+    }
+  }
+}
+
+void openPlayerPage(BuildContext context) {
+  Navigator.of(context).push(
+    MaterialPageRoute(builder: (_) => const PlayerPage()),
+  );
+}
 
 String formatDuration(Duration d) {
   final total = d.inSeconds;
@@ -263,15 +301,39 @@ class _HomePageState extends State<HomePage> {
         title: const Text('本地音乐'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: '设置',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SettingsPage()),
+              );
+              if (mounted) setState(() {});
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '重新扫描',
             onPressed: _state == _LoadState.loading ? null : _load,
           ),
         ],
       ),
-      body: _buildBody(),
+      body: _state == _LoadState.ready && AppSettings.miniBarStyle == 'a'
+          ? Stack(
+              children: [
+                _buildBody(),
+                const Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 12,
+                  child: MiniPlayerCapsule(),
+                ),
+              ],
+            )
+          : _buildBody(),
       bottomNavigationBar:
-          _state == _LoadState.ready ? const MiniPlayer() : null,
+          _state == _LoadState.ready && AppSettings.miniBarStyle == 'b'
+              ? const MiniPlayerBar()
+              : null,
     );
   }
 
@@ -331,7 +393,14 @@ class _HomePageState extends State<HomePage> {
           );
         }
         return ListView.builder(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: EdgeInsets.fromLTRB(
+            0,
+            12,
+            0,
+            AppSettings.miniBarStyle == 'a' && controller.queue.isNotEmpty
+                ? 108
+                : 12,
+          ),
           itemCount: _songs.length,
           itemBuilder: (context, index) {
             final song = _songs[index];
@@ -478,8 +547,95 @@ class ArtworkView extends StatelessWidget {
 // Mini player + full player page
 // ---------------------------------------------------------------------------
 
-class MiniPlayer extends StatelessWidget {
-  const MiniPlayer({super.key});
+class _MiniPlayButton extends StatelessWidget {
+  final double size;
+  final Color background;
+  final Color foreground;
+
+  const _MiniPlayButton({
+    required this.size,
+    required this.background,
+    required this.foreground,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final player = controller.player;
+    return StreamBuilder<PlayerState>(
+      stream: player.playerStateStream,
+      builder: (context, snapshot) {
+        final state = snapshot.data;
+        final playing = state?.playing ?? false;
+        final processing = state?.processingState ?? ProcessingState.idle;
+        return Material(
+          color: background,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () async {
+              if (processing == ProcessingState.completed) {
+                await player.seek(Duration.zero);
+              }
+              if (playing) {
+                await player.pause();
+              } else {
+                await player.play();
+              }
+            },
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: processing == ProcessingState.loading
+                  ? Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: foreground,
+                      ),
+                    )
+                  : Icon(
+                      playing ? Icons.pause : Icons.play_arrow,
+                      color: foreground,
+                      size: size * 0.58,
+                    ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+Widget _miniTextColumn(Song song, Color titleColor, Color artistColor) {
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        song.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: titleColor,
+        ),
+      ),
+      const SizedBox(height: 1),
+      Text(
+        song.artist,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 12.5, color: artistColor),
+      ),
+    ],
+  );
+}
+
+/// Style A (Duan's pick, 2026-12-04): floating frosted-glass capsule that
+/// hovers over the list — round cover, glass surface, indigo play button.
+class MiniPlayerCapsule extends StatelessWidget {
+  const MiniPlayerCapsule({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -489,62 +645,192 @@ class MiniPlayer extends StatelessWidget {
       builder: (context, snapshot) {
         final song = controller.currentSong;
         if (song == null) return const SizedBox.shrink();
+        final isDark = Theme.of(context).brightness == Brightness.dark;
         final scheme = Theme.of(context).colorScheme;
-        return Material(
-          color: scheme.surfaceContainer,
-          child: InkWell(
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const PlayerPage()),
-              );
-            },
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  children: [
-                    Hero(
-                      tag: 'artwork_${song.id}',
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: ArtworkView(song: song, size: 44, radius: 8),
-                      ),
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(30),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(30),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: Material(
+                color: isDark
+                    ? scheme.surfaceContainerHigh.withValues(alpha: 0.78)
+                    : Colors.white.withValues(alpha: 0.78),
+                child: InkWell(
+                  onTap: () => openPlayerPage(context),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            song.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
+                    child: Row(
+                      children: [
+                        Hero(
+                          tag: 'artwork_${song.id}',
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child:
+                                ArtworkView(song: song, size: 46, radius: 23),
                           ),
-                          Text(
-                            song.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _miniTextColumn(
+                            song,
+                            scheme.onSurface,
+                            scheme.onSurfaceVariant,
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        const _MiniPlayButton(
+                          size: 46,
+                          background: Color(0xFF3A5FA8),
+                          foreground: Colors.white,
+                        ),
+                      ],
                     ),
-                    const PlayPauseButton(size: 40),
-                    IconButton(
-                      icon: const Icon(Icons.skip_next),
-                      onPressed: () => player.seekToNext(),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// Style B (2026-12-04): full-width bar fixed to the bottom, deep indigo
+/// gradient echoing the player page, white text and controls.
+class MiniPlayerBar extends StatelessWidget {
+  const MiniPlayerBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final player = controller.player;
+    return StreamBuilder<int?>(
+      stream: player.currentIndexStream,
+      builder: (context, snapshot) {
+        final song = controller.currentSong;
+        if (song == null) return const SizedBox.shrink();
+        return Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFF3A5FA8), Color(0xFF10182E)],
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+            ),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: () => openPlayerPage(context),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  child: Row(
+                    children: [
+                      Hero(
+                        tag: 'artwork_${song.id}',
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: ArtworkView(song: song, size: 48, radius: 10),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _miniTextColumn(
+                          song,
+                          Colors.white,
+                          Colors.white70,
+                        ),
+                      ),
+                      const _MiniPlayButton(
+                        size: 44,
+                        background: Colors.transparent,
+                        foreground: Colors.white,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.skip_next, color: Colors.white),
+                        onPressed: () => player.seekToNext(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = AppSettings.miniBarStyle;
+    return Scaffold(
+      appBar: AppBar(title: const Text('设置')),
+      body: ListView(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+            child: Text(
+              '底栏样式',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: scheme.primary,
+              ),
+            ),
+          ),
+          RadioListTile<String>(
+            value: 'a',
+            groupValue: style,
+            title: const Text('悬浮胶囊'),
+            subtitle: const Text('毛玻璃胶囊悬浮在列表上方，圆形封面'),
+            onChanged: (v) async {
+              if (v == null) return;
+              await AppSettings.setMiniBarStyle(v);
+              if (mounted) setState(() {});
+            },
+          ),
+          RadioListTile<String>(
+            value: 'b',
+            groupValue: style,
+            title: const Text('贴底渐变'),
+            subtitle: const Text('靛蓝渐变长条固定在屏幕底部'),
+            onChanged: (v) async {
+              if (v == null) return;
+              await AppSettings.setMiniBarStyle(v);
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
+      ),
     );
   }
 }
