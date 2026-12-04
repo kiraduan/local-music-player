@@ -979,6 +979,8 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             );
           }
+          final coverSize =
+              (MediaQuery.sizeOf(context).width * 0.80).clamp(240.0, 380.0);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onVerticalDragUpdate: _onArtworkDragUpdate,
@@ -988,100 +990,114 @@ class _PlayerPageState extends State<PlayerPage>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Immersive full-bleed cover art, crossfading on track change.
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 450),
-                    switchInCurve: Curves.easeOut,
-                    switchOutCurve: Curves.easeIn,
-                    child: _FullBleedArtwork(
-                      key: ValueKey(song.id),
-                      song: song,
-                    ),
-                  ),
-                  // Legibility gradient: darker at the very top and bottom.
+                  // Liquid-metal ripple shader background (v1.3.6), after the
+                  // MetalForge ripple draft Duan approved 2026-12-04.
+                  const RippleBackground(),
+                  // Soft legibility gradient at the very top and bottom.
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Color(0x59000000),
-                          Color(0x00000000),
                           Color(0x40000000),
-                          Color(0xB8000000),
+                          Color(0x00000000),
+                          Color(0x00000000),
+                          Color(0x59000000),
                         ],
-                        stops: [0.0, 0.3, 0.62, 1.0],
+                        stops: [0.0, 0.25, 0.7, 1.0],
                       ),
                     ),
                   ),
                   SafeArea(
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                          child: Row(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 6),
+                          Row(
                             children: [
-                              _ArtistPill(artist: song.artist),
+                              _GlassCircleButton(
+                                size: 46,
+                                icon: Icons.arrow_back_ios_new,
+                                onPressed: () =>
+                                    Navigator.of(context).pop(),
+                              ),
                               const Spacer(),
+                              _GlassCircleButton(
+                                size: 46,
+                                icon: Icons.more_horiz,
+                                onPressed: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const SettingsPage(),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          const Text(
+                            'NOW PLAYING',
+                            style: TextStyle(
+                              color: Color(0x8CFFFFFF),
+                              fontSize: 11,
+                              letterSpacing: 5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          // Cover card, crossfading on track change (artwork
+                          // only, so the chrome never shakes).
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 450),
+                            switchInCurve: Curves.easeOut,
+                            switchOutCurve: Curves.easeIn,
+                            child: _CoverCard(
+                              key: ValueKey(song.id),
+                              song: song,
+                              size: coverSize,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            song.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _ArtistPill(artist: song.artist),
+                          const SizedBox(height: 14),
+                          const SeekBar(),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
                               const _GlassShuffleButton(),
-                              const SizedBox(width: 10),
+                              _GlassCircleButton(
+                                size: 56,
+                                icon: Icons.skip_previous,
+                                onPressed: () => player.seekToPrevious(),
+                              ),
+                              const _SolidPlayPauseButton(size: 76),
+                              _GlassCircleButton(
+                                size: 56,
+                                icon: Icons.skip_next,
+                                onPressed: () => player.seekToNext(),
+                              ),
                               const _GlassRepeatButton(),
                             ],
                           ),
-                        ),
-                        const Spacer(),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 28),
-                          child: Column(
-                            children: [
-                              Text(
-                                song.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                song.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 15.5,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              const SeekBar(),
-                              const SizedBox(height: 12),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  _GlassCircleButton(
-                                    size: 58,
-                                    icon: Icons.skip_previous,
-                                    onPressed: () => player.seekToPrevious(),
-                                  ),
-                                  const SizedBox(width: 22),
-                                  const _GlassPlayPauseButton(size: 78),
-                                  const SizedBox(width: 22),
-                                  _GlassCircleButton(
-                                    size: 58,
-                                    icon: Icons.skip_next,
-                                    onPressed: () => player.seekToNext(),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 26),
-                            ],
-                          ),
-                        ),
-                      ],
+                          const SizedBox(height: 30),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -1095,46 +1111,149 @@ class _PlayerPageState extends State<PlayerPage>
 }
 
 // ---------------------------------------------------------------------------
-// Immersive player pieces (v1.3.3): full-bleed artwork + frosted-glass chrome,
-// after the bencho.dev animated player Duan liked (draft approved 2026-12-04).
+// Liquid-metal ripple background (v1.3.6): a fragment shader port of the
+// MetalForge "Ripple" look — flowing deep-blue chrome waves. The flow speeds
+// up while music plays and eases down when paused.
 // ---------------------------------------------------------------------------
 
-class _FullBleedArtwork extends StatelessWidget {
-  final Song song;
+class RippleBackground extends StatefulWidget {
+  const RippleBackground({super.key});
 
-  const _FullBleedArtwork({super.key, required this.song});
+  @override
+  State<RippleBackground> createState() => _RippleBackgroundState();
+}
+
+class _RippleBackgroundState extends State<RippleBackground>
+    with SingleTickerProviderStateMixin {
+  ui.FragmentShader? _shader;
+  late final AnimationController _tick;
+  double _time = 0;
+  double _speed = 0.3;
+  double _targetSpeed = 0.3;
+  StreamSubscription<PlayerState>? _stateSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    )..addListener(() {
+        _speed += (_targetSpeed - _speed) * 0.04;
+        setState(() => _time += 0.05 * _speed);
+      });
+    _tick.repeat();
+    _stateSub = controller.player.playerStateStream.listen((s) {
+      _targetSpeed = s.playing ? 1.0 : 0.3;
+    });
+    ui.FragmentProgram.fromAsset('shaders/ripple.frag').then((program) {
+      if (mounted) setState(() => _shader = program.fragmentShader());
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _stateSub?.cancel();
+    _tick.dispose();
+    _shader?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List?>(
-      future: MediaLibrary.artwork(song),
-      builder: (context, snapshot) {
-        final bytes = snapshot.data;
-        if (bytes != null && bytes.isNotEmpty) {
-          return Image.memory(
-            bytes,
-            fit: BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
-          );
-        }
-        return const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF3A5FA8), Color(0xFF10182E)],
-            ),
+    final shader = _shader;
+    if (shader == null) {
+      return const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1B2A52), Color(0xFF0A0F22)],
           ),
-          child: Center(
-            child: Icon(
-              Icons.music_note,
-              size: 120,
-              color: Color(0x3DFFFFFF),
-            ),
+        ),
+      );
+    }
+    return CustomPaint(
+      painter: _RipplePainter(shader, _time),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _RipplePainter extends CustomPainter {
+  final ui.FragmentShader shader;
+  final double time;
+
+  _RipplePainter(this.shader, this.time);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    shader
+      ..setFloat(0, size.width)
+      ..setFloat(1, size.height)
+      ..setFloat(2, time);
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RipplePainter oldDelegate) =>
+      oldDelegate.time != time;
+}
+
+class _CoverCard extends StatelessWidget {
+  final Song song;
+  final double size;
+
+  const _CoverCard({super.key, required this.song, required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 34,
+            offset: Offset(0, 18),
           ),
-        );
-      },
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(26),
+        child: FutureBuilder<Uint8List?>(
+          future: MediaLibrary.artwork(song),
+          builder: (context, snapshot) {
+            final bytes = snapshot.data;
+            if (bytes != null && bytes.isNotEmpty) {
+              return Image.memory(
+                bytes,
+                fit: BoxFit.cover,
+                width: size,
+                height: size,
+              );
+            }
+            return const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF3A5FA8), Color(0xFF10182E)],
+                ),
+              ),
+              child: Center(
+                child: Icon(
+                  Icons.music_note,
+                  size: 84,
+                  color: Color(0x3DFFFFFF),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -1180,10 +1299,10 @@ class _GlassCircleButton extends StatelessWidget {
   }
 }
 
-class _GlassPlayPauseButton extends StatelessWidget {
+class _SolidPlayPauseButton extends StatelessWidget {
   final double size;
 
-  const _GlassPlayPauseButton({required this.size});
+  const _SolidPlayPauseButton({required this.size});
 
   @override
   Widget build(BuildContext context) {
@@ -1202,24 +1321,38 @@ class _GlassPlayPauseButton extends StatelessWidget {
               padding: EdgeInsets.all(22),
               child: CircularProgressIndicator(
                 strokeWidth: 2.5,
-                color: Colors.white,
+                color: Color(0xFF14213D),
               ),
             ),
           );
         }
-        return _GlassCircleButton(
-          size: size,
-          icon: playing ? Icons.pause : Icons.play_arrow,
-          onPressed: () async {
-            if (processing == ProcessingState.completed) {
-              await player.seek(Duration.zero);
-            }
-            if (playing) {
-              await player.pause();
-            } else {
-              await player.play();
-            }
-          },
+        return Material(
+          color: Colors.white,
+          shape: const CircleBorder(),
+          elevation: 6,
+          shadowColor: const Color(0x55000000),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () async {
+              if (processing == ProcessingState.completed) {
+                await player.seek(Duration.zero);
+              }
+              if (playing) {
+                await player.pause();
+              } else {
+                await player.play();
+              }
+            },
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Icon(
+                playing ? Icons.pause : Icons.play_arrow,
+                size: size * 0.52,
+                color: const Color(0xFF14213D),
+              ),
+            ),
+          ),
         );
       },
     );
@@ -1290,37 +1423,26 @@ class _ArtistPill extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 190),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.16),
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: const Color(0x33FFFFFF)),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircleAvatar(
-                radius: 13,
-                backgroundColor: Color(0x3DFFFFFF),
-                child: Icon(Icons.music_note, size: 15, color: Colors.white),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
+          child: Text(
+            artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
+            ),
           ),
         ),
       ),
