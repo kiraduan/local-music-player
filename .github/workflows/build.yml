@@ -31,13 +31,12 @@ jobs:
         run: |
           RES=android/app/src/main/res
           mkdir -p $RES/mipmap-anydpi-v26 $RES/drawable $RES/drawable-nodpi
-          for spec in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
-            set -- $spec
-            mkdir -p $RES/mipmap-$1
-            convert icon-art.png -resize ${2}x${2} $RES/mipmap-$1/ic_launcher.png
+          for spec in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p $RES/mipmap-$spec
+            cp icon-res/ic_launcher_$spec.png $RES/mipmap-$spec/ic_launcher.png
           done
-          convert icon-art.png -resize 432x432 $RES/drawable-nodpi/ic_launcher_art.png
-          convert -size 432x432 xc:none $RES/drawable-nodpi/ic_launcher_clear.png
+          cp icon-res/ic_launcher_art.png $RES/drawable-nodpi/ic_launcher_art.png
+          cp icon-res/ic_launcher_clear.png $RES/drawable-nodpi/ic_launcher_clear.png
           cat > $RES/drawable/ic_launcher_background.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
