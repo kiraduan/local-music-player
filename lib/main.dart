@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
-import 'ai_playlist_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -263,17 +262,6 @@ class _HomePageState extends State<HomePage> {
         title: const Text('本地音乐'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.auto_awesome),
-            tooltip: 'AI 歌单',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => AiPlaylistPage(library: _songs),
-                ),
-              );
-            },
-          ),
-          IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '重新扫描',
             onPressed: _state == _LoadState.loading ? null : _load,
@@ -342,7 +330,7 @@ class _HomePageState extends State<HomePage> {
           );
         }
         return ListView.builder(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 12),
           itemCount: _songs.length,
           itemBuilder: (context, index) {
             final song = _songs[index];
@@ -353,7 +341,7 @@ class _HomePageState extends State<HomePage> {
                 controller.queue[_currentIndex!].id == song.id &&
                 identical(controller.queue, _songs);
             return Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
               child: SongTile(
                 song: song,
                 isCurrent: isCurrent,
@@ -381,38 +369,64 @@ class SongTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ListTile(
-      selected: isCurrent,
-      selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.35),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      leading: ArtworkView(song: song, size: 48, radius: 8),
-      title: Text(
-        song.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: isCurrent ? scheme.primary : null,
-          fontWeight: isCurrent ? FontWeight.w600 : null,
-        ),
-      ),
-      subtitle: Text(
-        song.artist,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (isCurrent)
-            Icon(Icons.equalizer, size: 18, color: scheme.primary),
-          if (isCurrent) const SizedBox(width: 6),
-          Text(
-            formatDuration(song.duration),
-            style: Theme.of(context).textTheme.bodySmall,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // Draft-approved look (2026-12-04): big soft card per song — large cover,
+    // white face in light mode, generous air around each row.
+    final cardColor = isCurrent
+        ? scheme.primaryContainer.withValues(alpha: isDark ? 0.45 : 0.55)
+        : (isDark ? scheme.surfaceContainerLow : Colors.white);
+    return Container(
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
-      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: ListTile(
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          leading: ArtworkView(song: song, size: 64, radius: 12),
+          title: Text(
+            song.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: isCurrent ? scheme.primary : null,
+            ),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              song.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13.5),
+            ),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isCurrent)
+                Icon(Icons.equalizer, size: 18, color: scheme.primary),
+              if (isCurrent) const SizedBox(width: 6),
+              Text(
+                formatDuration(song.duration),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          onTap: onTap,
+        ),
+      ),
     );
   }
 }
