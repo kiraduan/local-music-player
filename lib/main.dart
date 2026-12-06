@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +7,11 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:animations/animations.dart';
 
+// Kira (v2.0.1) — a local music player built one-to-one on the Juice-1
+// "All About the Vibe" design (see JUICE_SPECS.md for the source-verified
+// values). Single theme, single AudioPlayer, standard just_audio +
+// just_audio_background stack. Playback plumbing is deliberately kept in
+// the first sections of this file, isolated from the UI code below it.
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,7 +21,6 @@ Future<void> main() async {
     androidNotificationOngoing: true,
   );
   await AppSettings.load();
-  unawaited(Sfx.init());
   runApp(const MusicApp());
 }
 
@@ -33,9 +36,7 @@ class Song {
   final int albumId;
   final int durationMs;
   final String uri;
-
-  /// MediaStore MIME type (e.g. "audio/flac"); '' when unknown.
-  final String mimeType;
+  final String genre;
 
   const Song({
     required this.id,
@@ -45,7 +46,7 @@ class Song {
     required this.albumId,
     required this.durationMs,
     required this.uri,
-    this.mimeType = '',
+    required this.genre,
   });
 
   factory Song.fromMap(Map<dynamic, dynamic> m) {
@@ -62,49 +63,11 @@ class Song {
       albumId: (m['albumId'] as num?)?.toInt() ?? -1,
       durationMs: (m['duration'] as num?)?.toInt() ?? 0,
       uri: m['uri'] as String,
-      mimeType: (m['mime'] as String?) ?? '',
+      genre: str(m['genre'], '未知流派'),
     );
   }
 
   Duration get duration => Duration(milliseconds: durationMs);
-
-  /// Short uppercase format label for the designs' format badge
-  /// ("FLAC", "MP3", ...); '' when the format is unknown.
-  String get formatLabel {
-    switch (mimeType.toLowerCase()) {
-      case 'audio/flac':
-      case 'audio/x-flac':
-        return 'FLAC';
-      case 'audio/mpeg':
-      case 'audio/mp3':
-        return 'MP3';
-      case 'audio/ogg':
-        return 'OGG';
-      case 'audio/opus':
-        return 'OPUS';
-      case 'audio/mp4':
-      case 'audio/x-m4a':
-      case 'audio/m4a':
-        return 'M4A';
-      case 'audio/aac':
-        return 'AAC';
-      case 'audio/x-wav':
-      case 'audio/wav':
-      case 'audio/wave':
-        return 'WAV';
-      case 'audio/x-aiff':
-      case 'audio/aiff':
-        return 'AIFF';
-      case 'audio/x-ms-wma':
-        return 'WMA';
-      default:
-        final slash = mimeType.indexOf('/');
-        if (slash >= 0 && slash < mimeType.length - 1) {
-          return mimeType.substring(slash + 1).toUpperCase();
-        }
-        return '';
-    }
-  }
 }
 
 class MediaLibrary {
@@ -156,10 +119,6 @@ class MediaLibrary {
     });
   }
 }
-
-// ---------------------------------------------------------------------------
-// Player
-// ---------------------------------------------------------------------------
 
 class PlayerController {
   final AudioPlayer player = AudioPlayer();
@@ -220,42 +179,22 @@ class PlayerController {
 
 final PlayerController controller = PlayerController();
 
+
 // ---------------------------------------------------------------------------
 // Settings (persisted with SharedPreferences)
 // ---------------------------------------------------------------------------
 
 class AppSettings {
-  static const _kMiniBarStyle = 'mini_bar_style';
-  static const _kJuiceTheme = 'juice_theme';
-  static const _kSfxEnabled = 'sfx_enabled';
   static const _kListDividers = 'list_dividers';
   static const _kCornerStyle = 'corner_style';
-  static const _kMiniBarForm = 'mini_bar_form';
   static const _kMotionEnabled = 'motion_enabled';
-
-  /// 'a' = floating frosted-glass capsule, 'b' = bottom gradient bar.
-  static String miniBarStyle = 'a';
-
-  /// Active Juice theme (v2.0.0): 'vibe' (All About the Vibe, the default —
-  /// Duan's favorite), 'window' (Come To The Window) or 'nightdrive'
-  /// (Night Drive).
-  static String juiceTheme = 'vibe';
-
-  /// UI sound effects (currently only the 'window' theme has a sound
-  /// set). Default ON.
-  static bool sfxEnabled = true;
 
   /// Library row dividers (Juice library A shows them, B hides them).
   static bool listDividers = true;
 
-  /// Corner style for the vibe library: 'regular' （规整， A/B radii) or
-  /// 'round' （圆润， C's larger radii).
+  /// Corner style for the library: 'regular' （规整， A radii) or
+  /// 'round' （圆润， larger radii on rows/search).
   static String cornerStyle = 'regular';
-
-  /// Mini bar form for the bottom-bar style: 'dock' （通栏， library A)
-  /// or 'floating' （悬浮卡片， library C). Default 'floating' (the mix
-  /// Duan approved). The capsule style ignores this.
-  static String miniBarForm = 'floating';
 
   /// Master motion toggle; the system reduced-motion setting is also
   /// honored (see juiceMotionOn).
@@ -264,45 +203,11 @@ class AppSettings {
   static Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      miniBarStyle = prefs.getString(_kMiniBarStyle) ?? 'a';
-      juiceTheme = prefs.getString(_kJuiceTheme) ?? 'vibe';
-      sfxEnabled = prefs.getBool(_kSfxEnabled) ?? true;
       listDividers = prefs.getBool(_kListDividers) ?? true;
       cornerStyle = prefs.getString(_kCornerStyle) ?? 'regular';
-      miniBarForm = prefs.getString(_kMiniBarForm) ?? 'floating';
       motionEnabled = prefs.getBool(_kMotionEnabled) ?? true;
     } catch (_) {
-      // Keep the default when storage is unavailable.
-    }
-  }
-
-  static Future<void> setMiniBarStyle(String value) async {
-    miniBarStyle = value;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kMiniBarStyle, value);
-    } catch (_) {
-      // Non-fatal: the choice still applies for this session.
-    }
-  }
-
-  static Future<void> setJuiceTheme(String value) async {
-    juiceTheme = value;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kJuiceTheme, value);
-    } catch (_) {
-      // Non-fatal: the choice still applies for this session.
-    }
-  }
-
-  static Future<void> setSfxEnabled(bool value) async {
-    sfxEnabled = value;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_kSfxEnabled, value);
-    } catch (_) {
-      // Non-fatal: the choice still applies for this session.
+      // Keep the defaults when storage is unavailable.
     }
   }
 
@@ -321,16 +226,6 @@ class AppSettings {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kCornerStyle, value);
-    } catch (_) {
-      // Non-fatal: the choice still applies for this session.
-    }
-  }
-
-  static Future<void> setMiniBarForm(String value) async {
-    miniBarForm = value;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kMiniBarForm, value);
     } catch (_) {
       // Non-fatal: the choice still applies for this session.
     }
@@ -355,109 +250,6 @@ bool juiceMotionOn(BuildContext context) =>
 /// [ms] as a Duration when motion is on, zero when it is off.
 Duration juiceDur(BuildContext context, int ms) =>
     juiceMotionOn(context) ? Duration(milliseconds: ms) : Duration.zero;
-
-// ---------------------------------------------------------------------------
-// UI sound effects (v2.0.0): a tiny service on its own just_audio player,
-// fully separate from the music player so ticks never interrupt or duck
-// playback. Only the 'window' theme has a sound set for now; the asset
-// folder is chosen per theme id so more sets can be added later.
-// ---------------------------------------------------------------------------
-
-class Sfx {
-  Sfx._();
-
-  /// Sound-set folder per theme id (only 'window' exists for now).
-  static const _sets = <String, String>{
-    'window': 'assets/sfx/window',
-  };
-
-  static AudioPlayer? _scrollA;
-  static AudioPlayer? _scrollB;
-  static AudioPlayer? _pressPlayer;
-  static AudioPlayer? _playPlayer;
-  static bool _flip = false;
-  static bool _ready = false;
-  static DateTime _lastScroll = DateTime.fromMillisecondsSinceEpoch(0);
-
-  static bool _enabledFor(String theme) =>
-      _ready && AppSettings.sfxEnabled && _sets.containsKey(theme);
-
-  static Future<void> init() async {
-    try {
-      AudioPlayer make() => AudioPlayer(
-            handleInterruptions: false,
-            handleAudioSessionActivation: false,
-          );
-      _scrollA = make();
-      _scrollB = make();
-      _pressPlayer = make();
-      _playPlayer = make();
-      const dir = 'assets/sfx/window';
-      await Future.wait([
-        _scrollA!.setAsset('$dir/scroll.wav'),
-        _scrollB!.setAsset('$dir/scroll.wav'),
-        _pressPlayer!.setAsset('$dir/press.wav'),
-        _playPlayer!.setAsset('$dir/play.wav'),
-      ]);
-      for (final p in [_scrollA!, _scrollB!, _pressPlayer!, _playPlayer!]) {
-        await p.setVolume(0.5);
-      }
-      _ready = true;
-    } catch (_) {
-      _ready = false;
-    }
-  }
-
-  /// Home-list ratchet tick (window theme): fired by the list's scroll
-  /// listener each time a row boundary is crossed; throttled to >= 45 ms
-  /// and alternated across two players so quick ticks can overlap.
-  static void scroll(String theme) {
-    if (!_enabledFor(theme)) return;
-    final now = DateTime.now();
-    if (now.difference(_lastScroll).inMilliseconds < 45) return;
-    _lastScroll = now;
-    _flip = !_flip;
-    _tap(_flip ? _scrollA : _scrollB);
-  }
-
-  /// Short click for transport / toolbar button presses.
-  static void press(String theme) {
-    if (_enabledFor(theme)) _tap(_pressPlayer);
-  }
-
-  /// Deeper thock for the big play/pause button.
-  static void playToggle(String theme) {
-    if (_enabledFor(theme)) _tap(_playPlayer);
-  }
-
-  static void _tap(AudioPlayer? p) {
-    if (p == null) return;
-    unawaited(() async {
-      try {
-        await p.seek(Duration.zero);
-        await p.play();
-      } catch (_) {
-        // SFX must never break the UI.
-      }
-    }());
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Juice themes (v2.0.0): the three Juice-1 design concepts Duan approved on
-// 2026-12-07, re-skinned to the source-verified specs in JUICE_SPECS.md
-// (values read from the exported design sources, not guessed):
-//   vibe      — "All About the Vibe": #151515, RED #e00000 accent, capsule
-//               waveform seek with the design's 27 bar heights, red mini
-//               equalizer, dark round transport buttons.
-//   window    — "Come To The Window": pure black, EVERYTHING radius 0,
-//               white square play button, 2px seek line, square thumb.
-//   nightdrive— "Night Drive": #090909, PURPLE #5800ff accent (no orange
-//               in the UI), purple round play button, format badge.
-// Lyrics / Up Next are bottom drawers in all three designs. The home list
-// page has no Juice design yet; it is styled from each theme's palette /
-// row language here so it can be re-skinned when those designs arrive.
-// ---------------------------------------------------------------------------
 
 class JuiceTheme {
   final String id;
@@ -537,57 +329,8 @@ class JuiceTheme {
     ),
   );
 
-  static const window = JuiceTheme(
-    id: 'window',
-    fontFamily: 'Roboto',
-    monoFamily: 'Roboto Mono',
-    listBackground: Color(0xFF000000),
-    cardColor: Color(0xFF171717),
-    cardPlayingColor: Color(0xFF242424),
-    cardBorderColor: Color(0xFF262626),
-    cardPlayingBorderColor: Color(0xFF262626),
-    cardRadius: 0,
-    listCoverRadius: 0,
-    titleColor: Color(0xFFEEEEEE),
-    subtitleColor: Color(0xFFAAAAAA),
-    playingColor: Color(0xFFFFFFFF),
-    playerBackground: Color(0xFF000000),
-    miniPlayColor: Color(0xFFEEEEEE),
-    miniPlayIconColor: Colors.black,
-    barGradient: LinearGradient(
-      colors: [Color(0xFF171717), Color(0xFF000000)],
-    ),
-  );
-
-  static const nightdrive = JuiceTheme(
-    id: 'nightdrive',
-    fontFamily: 'Roboto',
-    monoFamily: 'Roboto Mono',
-    listBackground: Color(0xFF090909),
-    cardColor: Color(0xFF161616),
-    cardPlayingColor: Color(0xFF1C1C1C),
-    cardBorderColor: Color(0xFF2A2A2A),
-    cardPlayingBorderColor: Color(0xFF5800FF),
-    cardRadius: 10,
-    listCoverRadius: 6,
-    titleColor: Color(0xFFF7F7F7),
-    subtitleColor: Color(0xFF888888),
-    playingColor: Color(0xFF5800FF),
-    playerBackground: Color(0xFF090909),
-    miniPlayColor: Color(0xFF5800FF),
-    miniPlayIconColor: Colors.white,
-    barGradient: LinearGradient(
-      colors: [Color(0xFF1C1C1C), Color(0xFF090909)],
-      begin: Alignment.centerLeft,
-      end: Alignment.centerRight,
-    ),
-  );
-
-  static JuiceTheme get current => switch (AppSettings.juiceTheme) {
-        'window' => window,
-        'nightdrive' => nightdrive,
-        _ => vibe,
-      };
+  /// The one and only theme (v2.0.1: Vibe only).
+  static const JuiceTheme current = vibe;
 }
 
 // ---------------------------------------------------------------------------
@@ -607,41 +350,28 @@ String formatDuration(Duration d) {
 }
 
 void openQueueDrawer(BuildContext context) {
-  final theme = JuiceTheme.current;
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(
-      alpha: theme.id == 'window'
-          ? 0.65
-          : theme.id == 'nightdrive'
-              ? 0.68
-              : 0.6,
-    ),
+    barrierColor: Colors.black.withValues(alpha: 0.6),
     builder: (_) => const _QueueDrawer(),
   );
 }
 
 void openLyricsDrawer(BuildContext context, Song song) {
-  final theme = JuiceTheme.current;
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(
-      alpha: theme.id == 'window'
-          ? 0.65
-          : theme.id == 'nightdrive'
-              ? 0.68
-              : 0.6,
-    ),
+    barrierColor: Colors.black.withValues(alpha: 0.6),
     builder: (_) => _LyricsDrawer(song: song),
   );
 }
 
 /// Drawer container skinned per theme (background, top corners, border,
 /// max height) straight from JUICE_SPECS.md.
+
 class _DrawerShell extends StatelessWidget {
   final Widget child;
 
@@ -649,31 +379,14 @@ class _DrawerShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = JuiceTheme.current;
-    final maxH = MediaQuery.of(context).size.height *
-        (theme.id == 'window'
-            ? 0.74
-            : theme.id == 'nightdrive'
-                ? 0.70
-                : 0.72);
-    final decoration = switch (theme.id) {
-      'window' => const BoxDecoration(
-          color: Color(0xFF171717),
-          border: Border(top: BorderSide(color: Color(0xFF444444))),
-        ),
-      'nightdrive' => BoxDecoration(
-          color: const Color(0xFF161616),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border.all(color: const Color(0xFF2A2A2A)),
-        ),
-      _ => BoxDecoration(
-          color: const Color(0xFF141414),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          border: Border.all(color: const Color(0xFF262226)),
-        ),
-    };
+    final maxH = MediaQuery.of(context).size.height * 0.72;
     return Container(
-      decoration: decoration,
+      decoration: BoxDecoration(
+        color: const Color(0xFF141414),
+        borderRadius:
+            const BorderRadius.vertical(top: Radius.circular(20)),
+        border: Border.all(color: const Color(0xFF262226)),
+      ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
         child: SafeArea(top: false, child: child),
@@ -687,95 +400,44 @@ Widget _drawerHeader(
   required String title,
 }) {
   final theme = JuiceTheme.current;
-  final closeButton = IconButton(
-    icon: Icon(
-      Icons.close,
-      size: 22,
-      color: theme.id == 'vibe'
-          ? const Color(0xFF858585)
-          : const Color(0xFFAAAAAA),
-    ),
-    onPressed: () => Navigator.of(context).pop(),
-  );
-  if (theme.id == 'vibe') {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const SizedBox(height: 12),
-        Container(
-          width: 36,
-          height: 4,
-          decoration: BoxDecoration(
-            color: const Color(0xFF3A3A3A),
-            borderRadius: BorderRadius.circular(2),
-          ),
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const SizedBox(height: 12),
+      Container(
+        width: 36,
+        height: 4,
+        decoration: BoxDecoration(
+          color: const Color(0xFF3A3A3A),
+          borderRadius: BorderRadius.circular(2),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
-          child: Row(
-            children: [
-              Text(
-                title.toUpperCase(),
-                style: TextStyle(
-                  fontFamily: theme.monoFamily,
-                  fontSize: 11,
-                  letterSpacing: 1,
-                  color: const Color(0xFF858585),
-                ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
+        child: Row(
+          children: [
+            Text(
+              title.toUpperCase(),
+              style: TextStyle(
+                fontFamily: theme.monoFamily,
+                fontSize: 11,
+                letterSpacing: 1,
+                color: const Color(0xFF858585),
               ),
-              const Spacer(),
-              closeButton,
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-  if (theme.id == 'window') {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xFF333333))),
-      ),
-      child: Row(
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontFamily: 'Roboto',
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.4,
-              color: Color(0xFFEEEEEE),
             ),
-          ),
-          const Spacer(),
-          closeButton,
-        ],
-      ),
-    );
-  }
-  return Container(
-    padding: const EdgeInsets.fromLTRB(24, 16, 16, 12),
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: Color(0xFF222222))),
-    ),
-    child: Row(
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontFamily: 'Roboto',
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.3,
-            color: Color(0xFFF7F7F7),
-          ),
+            const Spacer(),
+            IconButton(
+              icon: const Icon(
+                Icons.close,
+                size: 22,
+                color: Color(0xFF858585),
+              ),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
         ),
-        const Spacer(),
-        closeButton,
-      ],
-    ),
+      ),
+    ],
   );
 }
 
@@ -815,11 +477,8 @@ class _QueueDrawerState extends State<_QueueDrawer> {
     final theme = JuiceTheme.current;
     final queue = controller.queue;
     final current = _index ?? -1;
-    // vibe's drawer lists only what follows the current track; window and
-    // nightdrive start AT the current track (it is the first row/card).
-    final start = theme.id == 'vibe'
-        ? current + 1
-        : (current < 0 ? 0 : current);
+    // Vibe's drawer lists only what follows the current track.
+    final start = current + 1;
     final indices = <int>[
       for (var i = start; i < queue.length; i++) i,
     ];
@@ -829,7 +488,7 @@ class _QueueDrawerState extends State<_QueueDrawer> {
         children: [
           _drawerHeader(
             context,
-            title: theme.id == 'window' ? 'Up next' : 'Up Next',
+            title: 'Up Next',
           ),
           if (indices.isEmpty)
             Padding(
@@ -847,14 +506,11 @@ class _QueueDrawerState extends State<_QueueDrawer> {
             Flexible(
               child: ListView.builder(
                 shrinkWrap: true,
-                padding: EdgeInsets.only(
-                  top: theme.id == 'nightdrive' ? 10 : 0,
-                  bottom: 16,
-                ),
+                padding: const EdgeInsets.only(bottom: 16),
                 itemCount: indices.length,
                 itemBuilder: (context, n) {
                   final i = indices[n];
-                  return _queueRow(theme, queue[i], i, i == current);
+                  return _queueRow(queue[i], i);
                 },
               ),
             ),
@@ -863,123 +519,7 @@ class _QueueDrawerState extends State<_QueueDrawer> {
     );
   }
 
-  Widget _queueRow(JuiceTheme theme, Song song, int index, bool isCurrent) {
-    if (theme.id == 'window') {
-      return InkWell(
-        onTap: () => _jump(index),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 11),
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: Color(0xFF333333))),
-          ),
-          child: Row(
-            children: [
-              ArtworkView(song: song, size: 44, radius: 0),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      song.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 15,
-                        fontWeight:
-                            isCurrent ? FontWeight.w600 : FontWeight.w400,
-                        color: const Color(0xFFEEEEEE),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      song.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 12,
-                        color: Color(0xFF777777),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                formatDuration(song.duration),
-                style: const TextStyle(
-                  fontFamily: 'Roboto Mono',
-                  fontSize: 12,
-                  color: Color(0xFF777777),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    if (theme.id == 'nightdrive') {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-        child: InkWell(
-          onTap: () => _jump(index),
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 56),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFF080808),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isCurrent
-                    ? const Color(0xFF5800FF)
-                    : const Color(0xFF171717),
-              ),
-            ),
-            child: Row(
-              children: [
-                ArtworkView(song: song, size: 40, radius: 6),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        song.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: 'Roboto',
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFFF7F7F7),
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        song.formatLabel.isEmpty
-                            ? song.artist
-                            : '${song.artist} · ${song.formatLabel}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: 'Roboto Mono',
-                          fontSize: 11,
-                          color: Color(0xFF888888),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    // vibe
+  Widget _queueRow(Song song, int index) {
     return InkWell(
       onTap: () => _jump(index),
       child: Container(
@@ -1160,26 +700,7 @@ class _LyricsLines extends StatelessWidget {
 
   const _LyricsLines({required this.lines});
 
-  TextStyle _style(JuiceTheme theme, bool current) {
-    if (theme.id == 'window') {
-      return TextStyle(
-        fontFamily: 'Roboto',
-        fontSize: 18,
-        height: 1.45,
-        letterSpacing: -0.3,
-        fontWeight: current ? FontWeight.w600 : FontWeight.w400,
-        color: current ? const Color(0xFFFFFFFF) : const Color(0xFF666666),
-      );
-    }
-    if (theme.id == 'nightdrive') {
-      return TextStyle(
-        fontFamily: 'Roboto',
-        fontSize: 18,
-        height: 1.5,
-        fontWeight: current ? FontWeight.w700 : FontWeight.w400,
-        color: current ? const Color(0xFFF7F7F7) : const Color(0xFF888888),
-      );
-    }
+  TextStyle _style(bool current) {
     return TextStyle(
       fontFamily: 'Arimo',
       fontSize: 20,
@@ -1191,18 +712,9 @@ class _LyricsLines extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = JuiceTheme.current;
     final timed = lines.any((l) => l.time != null);
-    final padding = switch (theme.id) {
-      'window' => const EdgeInsets.fromLTRB(24, 20, 24, 32),
-      'nightdrive' => const EdgeInsets.fromLTRB(24, 16, 24, 24),
-      _ => const EdgeInsets.fromLTRB(20, 8, 20, 28),
-    };
-    final gap = theme.id == 'window'
-        ? 18.0
-        : theme.id == 'nightdrive'
-            ? 12.0
-            : 16.0;
+    const padding = EdgeInsets.fromLTRB(20, 8, 20, 28);
+    const gap = 16.0;
 
     Widget list(int currentIdx) {
       return ListView.builder(
@@ -1215,7 +727,7 @@ class _LyricsLines extends StatelessWidget {
             padding: EdgeInsets.only(bottom: i == lines.length - 1 ? 0 : gap),
             child: AnimatedDefaultTextStyle(
               duration: juiceDur(context, 200),
-              style: _style(theme, isCurrent),
+              style: _style(isCurrent),
               child: Text(lines[i].text),
             ),
           );
@@ -1241,6 +753,7 @@ class _LyricsLines extends StatelessWidget {
   }
 }
 
+
 // ---------------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------------
@@ -1257,9 +770,9 @@ class MusicApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF3A5FA8); // deep space blue (Altitude palette)
+    const seed = Color(0xFFE00000); // Juice vibe red
     return MaterialApp(
-      title: '本地音乐',
+      title: 'Kira',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: seed),
@@ -1296,11 +809,15 @@ class _HomePageState extends State<HomePage> {
   int? _currentIndex;
   StreamSubscription<int?>? _indexSub;
 
-  // Scroll tracking for the window theme's ratchet SFX: one tick per
-  // song-row boundary crossed (see _onScroll).
   final ScrollController _scrollController = ScrollController();
-  double _lastTickOffset = 0;
-  static const double _rowExtent = 92;
+
+  // Fixed bottom tab bar (Juice library A): 0 Library / 1 Artists /
+  // 2 Genres / 3 Albums. _group is the drilled-into group name on the
+  // grouped tabs (null = group list).
+  int _tab = 0;
+  String? _group;
+
+  static const _tabTitles = ['LIBRARY', 'ARTISTS', 'GENRES', 'ALBUMS'];
 
   // Library search (Juice library designs): live filter by title/artist.
   final TextEditingController _searchCtrl = TextEditingController();
@@ -1323,7 +840,6 @@ class _HomePageState extends State<HomePage> {
     _indexSub = controller.player.currentIndexStream.listen((i) {
       if (mounted) setState(() => _currentIndex = i);
     });
-    _scrollController.addListener(_onScroll);
     _searchFocus.addListener(_onSearchFocus);
     _load();
   }
@@ -1335,15 +851,6 @@ class _HomePageState extends State<HomePage> {
     _searchCtrl.dispose();
     _searchFocus.dispose();
     super.dispose();
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final offset = _scrollController.offset;
-    if ((offset - _lastTickOffset).abs() >= _rowExtent) {
-      _lastTickOffset = offset;
-      Sfx.scroll(AppSettings.juiceTheme);
-    }
   }
 
   void _applyQuery(String value) {
@@ -1390,46 +897,60 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _playAt(int index) async {
+  bool _isCurrent(Song song, List<Song> list) {
+    return controller.queue.isNotEmpty &&
+        _currentIndex != null &&
+        _currentIndex! >= 0 &&
+        _currentIndex! < controller.queue.length &&
+        controller.queue[_currentIndex!].id == song.id &&
+        identical(controller.queue, list);
+  }
+
+  String _countLabel() {
+    switch (_tab) {
+      case 1:
+        return '${_songs.map((s) => s.artist).toSet().length} ARTISTS';
+      case 2:
+        return '${_songs.map((s) => s.genre).toSet().length} GENRES';
+      case 3:
+        return '${_songs.map((s) => s.album).toSet().length} ALBUMS';
+      default:
+        return '${_songs.length} TRACKS';
+    }
+  }
+
+  Future<void> _playAt(int index, [List<Song>? songs]) async {
     try {
-      await controller.playQueue(_displaySongs, index);
-    } catch (_) {
+      await controller.playQueue(songs ?? _displaySongs, index);
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('无法播放这个文件')),
+        SnackBar(content: Text('无法播放这个文件：$e')),
       );
     }
   }
 
-  /// Search field from the Juice library designs (h44; vibe: #1B1B1B
-  /// face, #242424 border, radius 6). Live-filters by title/artist.
+  /// Search field from the Juice library designs (h44; #1B1B1B face,
+  /// #242424 border, radius 6 regular / 10 round). Follows library B:
+  /// on focus the surface shifts to #242424 and the border lightens to
+  /// #3A3A3A. Live-filters by title/artist.
   Widget _searchBar() {
     final theme = JuiceTheme.current;
-    final isVibe = theme.id == 'vibe';
-    final isWindow = theme.id == 'window';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Container(
         height: 44,
         decoration: BoxDecoration(
-          // Vibe follows Juice library B: on focus the surface shifts to
-          // #242424 and the border lightens to #3A3A3A.
-          color: isVibe
-              ? (_searchFocused
-                  ? const Color(0xFF242424)
-                  : const Color(0xFF1B1B1B))
-              : theme.cardColor,
+          color: _searchFocused
+              ? const Color(0xFF242424)
+              : const Color(0xFF1B1B1B),
           borderRadius: BorderRadius.circular(
-            isVibe
-                ? (AppSettings.cornerStyle == 'round' ? 10 : 6)
-                : (isWindow ? 0 : 10),
+            AppSettings.cornerStyle == 'round' ? 10 : 6,
           ),
           border: Border.all(
-            color: isVibe
-                ? (_searchFocused
-                    ? const Color(0xFF3A3A3A)
-                    : const Color(0xFF242424))
-                : (theme.cardBorderColor ?? const Color(0xFF242424)),
+            color: _searchFocused
+                ? const Color(0xFF3A3A3A)
+                : const Color(0xFF242424),
           ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1483,31 +1004,29 @@ class _HomePageState extends State<HomePage> {
         backgroundColor: theme.listBackground,
         foregroundColor: theme.titleColor,
         elevation: 0,
-        title: theme.id == 'vibe'
-            ? const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _BrandMark(size: 18),
-                  SizedBox(width: 10),
-                  Text(
-                    'LIBRARY',
-                    style: TextStyle(
-                      fontFamily: 'Roboto Mono',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 2,
-                    ),
-                  ),
-                ],
-              )
-            : const Text('本地音乐'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _BrandMark(size: 18),
+            const SizedBox(width: 10),
+            Text(
+              _tabTitles[_tab],
+              style: const TextStyle(
+                fontFamily: 'Roboto Mono',
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 2,
+              ),
+            ),
+          ],
+        ),
         actions: [
-          if (theme.id == 'vibe' && _state == _LoadState.ready)
+          if (_state == _LoadState.ready)
             Center(
               child: Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: Text(
-                  '${_songs.length} TRACKS',
+                  _countLabel(),
                   style: const TextStyle(
                     fontFamily: 'Roboto Mono',
                     fontSize: 10,
@@ -1536,40 +1055,238 @@ class _HomePageState extends State<HomePage> {
       ),
       body: Column(
         children: [
-          if (_state == _LoadState.ready) _searchBar(),
-          Expanded(
-            child: _state == _LoadState.ready &&
-                    (AppSettings.miniBarStyle == 'a' ||
-                        (AppSettings.miniBarStyle == 'b' &&
-                            AppSettings.miniBarForm == 'floating'))
-                ? Stack(
-                    children: [
-                      _buildBody(),
-                      if (AppSettings.miniBarStyle == 'a')
-                        const Positioned(
-                          left: 12,
-                          right: 12,
-                          bottom: 12,
-                          child: MiniPlayerCapsule(),
-                        )
-                      else
-                        const Positioned(
-                          left: 10,
-                          right: 10,
-                          bottom: 8,
-                          child: MiniPlayerBar(),
-                        ),
-                    ],
-                  )
-                : _buildBody(),
-          ),
+          if (_state == _LoadState.ready && _tab == 0) _searchBar(),
+          Expanded(child: _tabBody()),
         ],
       ),
-      bottomNavigationBar: _state == _LoadState.ready &&
-              AppSettings.miniBarStyle == 'b' &&
-              AppSettings.miniBarForm == 'dock'
-          ? const MiniPlayerBar()
+      // The A-dock mini bar sits directly above the fixed tab bar; it
+      // hides itself when nothing is playing.
+      bottomNavigationBar: _state == _LoadState.ready
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const MiniPlayerBar(),
+                _tabBar(),
+              ],
+            )
           : null,
+    );
+  }
+
+  Widget _tabBody() {
+    if (_state != _LoadState.ready) return _buildBody();
+    switch (_tab) {
+      case 1:
+        return _groupTab((s) => s.artist, '暂无歌手信息');
+      case 2:
+        return _groupTab((s) => s.genre, '暂无流派信息');
+      case 3:
+        return _groupTab((s) => s.album, '暂无专辑信息');
+      default:
+        return _buildBody();
+    }
+  }
+
+  /// Fixed bottom tab bar from Juice library A: 4 tabs, h52, Roboto Mono
+  /// 9px uppercase labels; inactive #858585, active white label + red icon.
+  Widget _tabBar() {
+    final theme = JuiceTheme.current;
+    Widget tab(int index, IconData icon, String label) {
+      final active = _tab == index;
+      return Expanded(
+        child: InkWell(
+          onTap: () => setState(() {
+            _tab = index;
+            _group = null;
+          }),
+          child: SizedBox(
+            height: 52,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: active
+                      ? const Color(0xFFE00000)
+                      : theme.subtitleColor,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontFamily: theme.monoFamily,
+                    fontSize: 9,
+                    letterSpacing: 0.5,
+                    color: active
+                        ? const Color(0xFFEEEEEE)
+                        : theme.subtitleColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFF1B1B1B),
+        border: Border(top: BorderSide(color: Color(0xFF242424))),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            tab(0, Icons.library_music, 'LIBRARY'),
+            tab(1, Icons.person_outline, 'ARTISTS'),
+            tab(2, Icons.category_outlined, 'GENRES'),
+            tab(3, Icons.album_outlined, 'ALBUMS'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Grouped tab (Artists / Genres / Albums): a simple two-level view —
+  /// group rows first (name + track count); tapping one lists its songs
+  /// with the standard vibe rows, and playing from there queues the group.
+  Widget _groupTab(String Function(Song) keyOf, String emptyText) {
+    final group = _group;
+    if (group != null) {
+      final songs = _songs.where((s) => keyOf(s) == group).toList();
+      return Column(
+        children: [
+          _groupHeader(group, songs.length),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.only(bottom: 12),
+              itemCount: songs.length,
+              itemBuilder: (context, index) {
+                final song = songs[index];
+                return _VibeSongRow(
+                  song: song,
+                  isCurrent: _isCurrent(song, songs),
+                  onTap: () => _playAt(index, songs),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
+    final counts = <String, int>{};
+    for (final song in _songs) {
+      counts.update(keyOf(song), (v) => v + 1, ifAbsent: () => 1);
+    }
+    final names = counts.keys.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (names.isEmpty) {
+      return Center(
+        child: Text(
+          emptyText,
+          style: TextStyle(
+            fontFamily: JuiceTheme.current.fontFamily,
+            color: JuiceTheme.current.titleColor,
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 12),
+      itemCount: names.length,
+      itemBuilder: (context, index) {
+        final name = names[index];
+        return _groupRow(name, counts[name]!, () {
+          setState(() => _group = name);
+        });
+      },
+    );
+  }
+
+  Widget _groupHeader(String name, int count) {
+    final theme = JuiceTheme.current;
+    return Container(
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFF1E1E1E))),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            icon: Icon(Icons.arrow_back, size: 22, color: theme.titleColor),
+            onPressed: () => setState(() => _group = null),
+          ),
+          Expanded(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: theme.fontFamily,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: theme.titleColor,
+              ),
+            ),
+          ),
+          Text(
+            '$count TRACKS',
+            style: TextStyle(
+              fontFamily: theme.monoFamily,
+              fontSize: 10,
+              letterSpacing: 1,
+              color: theme.subtitleColor,
+            ),
+          ),
+          const SizedBox(width: 16),
+        ],
+      ),
+    );
+  }
+
+  Widget _groupRow(String name, int count, VoidCallback onTap) {
+    final theme = JuiceTheme.current;
+    return InkWell(
+      onTap: onTap,
+      highlightColor: const Color(0xFF212121),
+      splashColor: const Color(0xFF212121),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 58),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        decoration: BoxDecoration(
+          border: AppSettings.listDividers
+              ? const Border(bottom: BorderSide(color: Color(0xFF1E1E1E)))
+              : null,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: theme.fontFamily,
+                  fontSize: 14,
+                  color: theme.titleColor,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              '$count',
+              style: TextStyle(
+                fontFamily: theme.monoFamily,
+                fontSize: 11,
+                color: theme.subtitleColor,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 18, color: theme.subtitleColor),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1652,38 +1369,17 @@ class _HomePageState extends State<HomePage> {
           controller: _scrollController,
           padding: EdgeInsets.fromLTRB(
             0,
-            listTheme.id == 'vibe' ? 2 : 12,
+            2,
             0,
-            (AppSettings.miniBarStyle == 'a' ||
-                        (AppSettings.miniBarStyle == 'b' &&
-                            AppSettings.miniBarForm == 'floating')) &&
-                    controller.queue.isNotEmpty
-                ? 108
-                : 12,
+            12,
           ),
           itemCount: display.length,
           itemBuilder: (context, index) {
             final song = display[index];
-            final isCurrent = controller.queue.isNotEmpty &&
-                _currentIndex != null &&
-                _currentIndex! >= 0 &&
-                _currentIndex! < controller.queue.length &&
-                controller.queue[_currentIndex!].id == song.id &&
-                identical(controller.queue, display);
-            if (listTheme.id == 'vibe') {
-              return _VibeSongRow(
-                song: song,
-                isCurrent: isCurrent,
-                onTap: () => _playAt(index),
-              );
-            }
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-              child: SongTile(
-                song: song,
-                isCurrent: isCurrent,
-                onTap: () => _playAt(index),
-              ),
+            return _VibeSongRow(
+              song: song,
+              isCurrent: _isCurrent(song, display),
+              onTap: () => _playAt(index),
             );
           },
         );
@@ -1695,6 +1391,7 @@ class _HomePageState extends State<HomePage> {
 /// 38px thumb (radius 5), 14px title, Roboto Mono 11 artist/duration,
 /// 1px #1E1E1E bottom divider; the playing row gets a #191919 face, a
 /// bold white title and the red mini equalizer in place of the duration.
+
 class _VibeSongRow extends StatelessWidget {
   final Song song;
   final bool isCurrent;
@@ -1708,9 +1405,8 @@ class _VibeSongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Variant differences are settings-driven: 圆角风格 switches between
-    // A's flat divider row and C's rounded card row; 列表分隔线 toggles
-    // the hairline (A vs B).
+    // 圆角风格 switches the row/search radii (flat A row vs rounded);
+    // 列表分隔线 toggles the hairline (A vs B).
     final round = AppSettings.cornerStyle == 'round';
     final showDivider = AppSettings.listDividers && !round;
     final row = InkWell(
@@ -1722,8 +1418,8 @@ class _VibeSongRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
         decoration: BoxDecoration(
           color: isCurrent
-              ? (round ? const Color(0xFF282828) : const Color(0xFF191919))
-              : (round ? const Color(0xFF1B1B1B) : Colors.transparent),
+              ? const Color(0xFF191919)
+              : Colors.transparent,
           borderRadius: round ? BorderRadius.circular(10) : null,
           border: showDivider
               ? const Border(bottom: BorderSide(color: Color(0xFF1E1E1E)))
@@ -1765,7 +1461,7 @@ class _VibeSongRow extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             if (isCurrent)
-              _MiniEqualizer(barWidth: round ? 3 : 2.5)
+              const _MiniEqualizer()
             else
               Text(
                 formatDuration(song.duration),
@@ -1786,100 +1482,6 @@ class _VibeSongRow extends StatelessWidget {
       );
     }
     return row;
-  }
-}
-
-class SongTile extends StatelessWidget {
-  final Song song;
-  final bool isCurrent;
-  final VoidCallback onTap;
-
-  const SongTile({
-    super.key,
-    required this.song,
-    required this.isCurrent,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    // Juice themes (v2.0.0): card face, corners and the playing-row
-    // highlight all come from the active theme spec.
-    final theme = JuiceTheme.current;
-    final cardColor = isCurrent ? theme.cardPlayingColor : theme.cardColor;
-    final cardRadius = theme.cardRadius;
-    return Container(
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(cardRadius),
-        border: Border.all(
-          color: isCurrent
-              ? (theme.cardPlayingBorderColor ?? Colors.transparent)
-              : (theme.cardBorderColor ?? Colors.transparent),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(cardRadius),
-        child: ListTile(
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          leading: ArtworkView(
-            song: song,
-            size: 64,
-            radius: theme.listCoverRadius,
-          ),
-          title: Text(
-            song.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontFamily: theme.fontFamily,
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: isCurrent ? theme.playingColor : theme.titleColor,
-            ),
-          ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text(
-              song.artist,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: theme.fontFamily,
-                fontSize: 13.5,
-                color: theme.subtitleColor,
-              ),
-            ),
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isCurrent)
-                Icon(Icons.equalizer, size: 18, color: theme.playingColor),
-              if (isCurrent) const SizedBox(width: 6),
-              Text(
-                formatDuration(song.duration),
-                style: TextStyle(
-                  fontFamily: theme.monoFamily,
-                  fontSize: 12,
-                  color: theme.subtitleColor,
-                ),
-              ),
-            ],
-          ),
-          onTap: onTap,
-        ),
-      ),
-    );
   }
 }
 
@@ -1925,21 +1527,15 @@ class ArtworkView extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Mini player + full player page
-// ---------------------------------------------------------------------------
-
 class _MiniPlayButton extends StatelessWidget {
   final double size;
   final Color background;
   final Color foreground;
-  final Gradient? gradient;
 
   const _MiniPlayButton({
     required this.size,
     required this.background,
     required this.foreground,
-    this.gradient,
   });
 
   @override
@@ -1977,23 +1573,6 @@ class _MiniPlayButton extends StatelessWidget {
           } else {
             await player.play();
           }
-        }
-        if (gradient != null) {
-          return Container(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: gradient,
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onTap,
-                child: content,
-              ),
-            ),
-          );
         }
         return Material(
           color: background,
@@ -2035,114 +1614,23 @@ Widget _miniTextColumn(Song song, Color titleColor, Color artistColor) {
   );
 }
 
-/// Style A (Duan's pick, 2026-12-04): floating frosted-glass capsule that
-/// hovers over the list — round cover, glass surface, indigo play button.
-/// Tapping it expands the capsule into the full player page
-/// (OpenContainer morph, added at Duan's request 2026-12-04).
-class MiniPlayerCapsule extends StatelessWidget {
-  const MiniPlayerCapsule({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final player = controller.player;
-    return StreamBuilder<int?>(
-      stream: player.currentIndexStream,
-      builder: (context, snapshot) {
-        final song = controller.currentSong;
-        if (song == null) return const SizedBox.shrink();
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        final scheme = Theme.of(context).colorScheme;
-        return OpenContainer(
-          transitionType: ContainerTransitionType.fade,
-          transitionDuration: juiceDur(context, 450),
-          closedElevation: 0,
-          closedColor: Colors.transparent,
-          openColor: scheme.surface,
-          closedShape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(30)),
-          ),
-          tappable: false,
-          openBuilder: (context, _) => const PlayerPage(),
-          closedBuilder: (context, open) => Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(30),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(30),
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: Material(
-                  color: isDark
-                      ? scheme.surfaceContainerHigh.withValues(alpha: 0.78)
-                      : Colors.white.withValues(alpha: 0.78),
-                  child: InkWell(
-                    onTap: open,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          ArtworkView(song: song, size: 46, radius: 23),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _miniTextColumn(
-                              song,
-                              scheme.onSurface,
-                              scheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          _MiniPlayButton(
-                            size: 46,
-                            background: JuiceTheme.current.miniPlayColor,
-                            foreground: JuiceTheme.current.miniPlayIconColor,
-                            gradient: JuiceTheme.current.miniPlayGradient,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// Style B (2026-12-04): bottom bar that expands into the player page
-/// with the OpenContainer morph. Two forms (settings 迷你条形态）:
-/// 'dock' — full-width bar fixed to the screen bottom (Juice library A;
-/// vibe gets a 1.5px red progress line along its TOP edge);
-/// 'floating' — a rounded card hovering over the list (Juice library C;
-/// radius 12, #282828 for vibe, progress line along the BOTTOM edge).
-/// HomePage decides where it sits (bottomNavigationBar vs overlay).
+/// The mini player: Juice library A's full-width docked bar (h54,
+/// #1B1B1B face) sitting directly above the tab bar — 34px thumbnail,
+/// 32px red play circle with a white icon, and the 1.5px red progress
+/// line along its TOP edge. Tapping it expands into the full player
+/// page (OpenContainer morph).
 class MiniPlayerBar extends StatelessWidget {
   const MiniPlayerBar({super.key});
 
   @override
   Widget build(BuildContext context) {
     final player = controller.player;
-    final floating = AppSettings.miniBarForm == 'floating';
     return StreamBuilder<int?>(
       stream: player.currentIndexStream,
       builder: (context, snapshot) {
         final song = controller.currentSong;
         if (song == null) return const SizedBox.shrink();
         final scheme = Theme.of(context).colorScheme;
-        final t = JuiceTheme.current;
-        final isVibe = t.id == 'vibe';
 
         Widget progressLine() {
           return StreamBuilder<Duration>(
@@ -2174,82 +1662,53 @@ class MiniPlayerBar extends StatelessWidget {
           closedElevation: 0,
           closedColor: Colors.transparent,
           openColor: scheme.surface,
-          closedShape: floating
-              ? const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(12)),
-                )
-              : const RoundedRectangleBorder(),
+          closedShape: const RoundedRectangleBorder(),
           tappable: false,
           openBuilder: (context, _) => const PlayerPage(),
           closedBuilder: (context, open) => Container(
-            decoration: floating
-                ? BoxDecoration(
-                    color:
-                        isVibe ? const Color(0xFF282828) : t.cardPlayingColor,
-                    borderRadius: BorderRadius.circular(12),
-                  )
-                : BoxDecoration(gradient: t.barGradient),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(floating ? 12 : 0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isVibe && !floating) progressLine(),
-                  Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      onTap: open,
-                      child: SafeArea(
-                        top: false,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
+            color: const Color(0xFF1B1B1B),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                progressLine(),
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: open,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          ArtworkView(song: song, size: 34, radius: 5),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _miniTextColumn(
+                              song,
+                              const Color(0xFFEEEEEE),
+                              const Color(0xFF858585),
+                            ),
                           ),
-                          child: Row(
-                            children: [
-                              ArtworkView(
-                                song: song,
-                                size: isVibe ? 34 : 48,
-                                radius:
-                                    isVibe ? 5 : (t.id == 'window' ? 0 : 6),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _miniTextColumn(
-                                  song,
-                                  isVibe
-                                      ? const Color(0xFFEEEEEE)
-                                      : Colors.white,
-                                  isVibe
-                                      ? const Color(0xFF858585)
-                                      : Colors.white70,
-                                ),
-                              ),
-                              _MiniPlayButton(
-                                size: isVibe ? 32 : 44,
-                                background: t.miniPlayColor,
-                                foreground: t.miniPlayIconColor,
-                                gradient: t.miniPlayGradient,
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  Icons.skip_next,
-                                  color: isVibe
-                                      ? const Color(0xFFEEEEEE)
-                                      : Colors.white,
-                                ),
-                                onPressed: () => player.seekToNext(),
-                              ),
-                            ],
+                          _MiniPlayButton(
+                            size: 32,
+                            background: Color(0xFFE00000),
+                            foreground: Color(0xFFEEEEEE),
                           ),
-                        ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.skip_next,
+                              color: Color(0xFFEEEEEE),
+                            ),
+                            onPressed: () => player.seekToNext(),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  if (isVibe && floating) progressLine(),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         );
@@ -2257,6 +1716,10 @@ class MiniPlayerBar extends StatelessWidget {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -2268,96 +1731,36 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
+    final theme = JuiceTheme.current;
     final scheme = Theme.of(context).colorScheme;
-    final style = AppSettings.miniBarStyle;
-    final juiceTheme = AppSettings.juiceTheme;
+    Widget header(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: scheme.primary,
+            ),
+          ),
+        );
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-            child: Text(
-              '主题',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: scheme.primary,
-              ),
-            ),
-          ),
-          RadioListTile<String>(
-            value: 'vibe',
-            groupValue: juiceTheme,
-            title: const Text('主题 · Vibe'),
-            subtitle: const Text('All About the Vibe：炭黑底、红色点缀、波形胶囊进度条、红色均衡器'),
-            onChanged: (v) async {
-              if (v == null) return;
-              await AppSettings.setJuiceTheme(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          RadioListTile<String>(
-            value: 'window',
-            groupValue: juiceTheme,
-            title: const Text('主题 · Window'),
-            subtitle: const Text('Come To The Window：近黑极简、大方块封面、白色方形播放键'),
-            onChanged: (v) async {
-              if (v == null) return;
-              await AppSettings.setJuiceTheme(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          RadioListTile<String>(
-            value: 'nightdrive',
-            groupValue: juiceTheme,
-            title: const Text('主题 · Night Drive'),
-            subtitle: const Text('Night Drive：深黑底、紫色强调、格式徽章、Up Next 胶囊按钮'),
-            onChanged: (v) async {
-              if (v == null) return;
-              await AppSettings.setJuiceTheme(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-            child: Text(
-              '音效',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: scheme.primary,
-              ),
-            ),
-          ),
+          header('主题细节'),
           SwitchListTile(
-            value: AppSettings.sfxEnabled,
-            title: const Text('界面音效'),
-            subtitle: const Text('Window 主题：列表滚动的咔哒声与按键音'),
-            onChanged: (v) async {
-              await AppSettings.setSfxEnabled(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-            child: Text(
-              '主题细节',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: scheme.primary,
-              ),
-            ),
-          ),
-          SwitchListTile(
-            value: AppSettings.listDividers,
             title: const Text('列表分隔线'),
-            subtitle: const Text('Vibe 选歌页行与行之间的细线（设计 A 有 / B 无）'),
+            subtitle: const Text('歌曲行之间的细分隔线'),
+            value: AppSettings.listDividers,
             onChanged: (v) async {
               await AppSettings.setListDividers(v);
               if (mounted) setState(() {});
             },
+          ),
+          const ListTile(
+            title: Text('圆角风格'),
+            subtitle: Text('歌曲行与搜索框的圆角大小'),
           ),
           RadioGroup<String>(
             groupValue: AppSettings.cornerStyle,
@@ -2370,80 +1773,34 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 RadioListTile<String>(
                   value: 'regular',
-                  title: Text('圆角 · 规整'),
+                  title: Text('规整'),
                   subtitle: Text('设计 A/B 的小圆角'),
                 ),
                 RadioListTile<String>(
                   value: 'round',
-                  title: Text('圆角 · 圆润'),
-                  subtitle: Text('设计 C 的大圆角：搜索框、列表行、迷你条'),
+                  title: Text('圆润'),
+                  subtitle: Text('大圆角（搜索框与歌曲行）'),
                 ),
               ],
             ),
           ),
-          RadioGroup<String>(
-            groupValue: AppSettings.miniBarForm,
-            onChanged: (v) async {
-              if (v == null) return;
-              await AppSettings.setMiniBarForm(v);
-              if (mounted) setState(() {});
-            },
-            child: const Column(
-              children: [
-                RadioListTile<String>(
-                  value: 'dock',
-                  title: Text('迷你条 · 通栏'),
-                  subtitle: Text('贴底通栏长条（设计 A；底栏样式选「贴底渐变」时生效）'),
-                ),
-                RadioListTile<String>(
-                  value: 'floating',
-                  title: Text('迷你条 · 悬浮卡片'),
-                  subtitle: Text('圆角悬浮卡片（设计 C；底栏样式选「贴底渐变」时生效）'),
-                ),
-              ],
-            ),
-          ),
+          header('动效'),
           SwitchListTile(
-            value: AppSettings.motionEnabled,
             title: const Text('动效'),
-            subtitle: const Text('封面缩放、均衡器、按钮按压等动画；同时跟随系统的「减少动态效果」'),
+            subtitle: const Text('界面动画与过渡（同时遵循系统减弱动效设置）'),
+            value: AppSettings.motionEnabled,
             onChanged: (v) async {
               await AppSettings.setMotionEnabled(v);
               if (mounted) setState(() {});
             },
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-            child: Text(
-              '底栏样式',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: scheme.primary,
-              ),
+          const SizedBox(height: 12),
+          ListTile(
+            leading: Icon(Icons.info_outline, color: theme.subtitleColor),
+            title: Text(
+              '界面设计：Juice-1「All About the Vibe」',
+              style: TextStyle(fontSize: 13, color: theme.subtitleColor),
             ),
-          ),
-          RadioListTile<String>(
-            value: 'a',
-            groupValue: style,
-            title: const Text('悬浮胶囊'),
-            subtitle: const Text('毛玻璃胶囊悬浮在列表上方，圆形封面'),
-            onChanged: (v) async {
-              if (v == null) return;
-              await AppSettings.setMiniBarStyle(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          RadioListTile<String>(
-            value: 'b',
-            groupValue: style,
-            title: const Text('贴底渐变'),
-            subtitle: const Text('靛蓝渐变长条固定在屏幕底部'),
-            onChanged: (v) async {
-              if (v == null) return;
-              await AppSettings.setMiniBarStyle(v);
-              if (mounted) setState(() {});
-            },
           ),
         ],
       ),
@@ -2451,78 +1808,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-class PlayPauseButton extends StatelessWidget {
-  final double size;
-
-  const PlayPauseButton({super.key, this.size = 48});
-
-  @override
-  Widget build(BuildContext context) {
-    final player = controller.player;
-    return StreamBuilder<PlayerState>(
-      stream: player.playerStateStream,
-      builder: (context, snapshot) {
-        final state = snapshot.data;
-        final playing = state?.playing ?? false;
-        final processing = state?.processingState ?? ProcessingState.idle;
-        // Only the initial load shows a spinner. A seek makes ExoPlayer
-        // report a brief buffering state; swapping the button to a spinner
-        // for that moment made the control row flash on every seek.
-        if (processing == ProcessingState.loading) {
-          return SizedBox(
-            width: size,
-            height: size,
-            child: const Padding(
-              padding: EdgeInsets.all(10),
-              child: CircularProgressIndicator(strokeWidth: 2.5),
-            ),
-          );
-        }
-        return IconButton(
-          iconSize: size,
-          icon: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(scale: animation, child: child),
-            ),
-            child: Icon(
-              playing
-                  ? Icons.pause_circle_filled
-                  : Icons.play_circle_filled,
-              key: ValueKey<bool>(playing),
-              size: size,
-            ),
-          ),
-          onPressed: () async {
-            if (processing == ProcessingState.completed) {
-              await player.seek(Duration.zero);
-            }
-            if (playing) {
-              await player.pause();
-            } else {
-              await player.play();
-            }
-          },
-        );
-      },
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Player page (v2.0.0, per JUICE_SPECS.md): one page, three spec-exact
-// skins. Shared motion language from the designs: artwork scales down
-// when paused (vibe .94/420ms, window .985 + opacity .88/600ms,
-// nightdrive .93/420ms, all on the juice curve), 240ms artwork crossfade
-// on track change (nightdrive swaps instantly), press scale ~.92/120ms,
-// seek thumbs grow while dragging.
-// ---------------------------------------------------------------------------
-
-/// The designs' shared easing: cubic-bezier(0.22, 1, 0.36, 1).
 const _juiceCurve = Cubic(0.22, 1.0, 0.36, 1.0);
 
-/// The red ring + dot brand mark (vibe player header + library header).
 class _BrandMark extends StatelessWidget {
   final double size;
 
@@ -2557,11 +1844,9 @@ class _BrandMark extends StatelessWidget {
 /// vibe's red mini equalizer: 4 bars that dance only while playing
 /// (periods .9/.65/1.05/.75s, heights 4→15→7px); paused they freeze at
 /// 3px and fade to 45% opacity.
-class _MiniEqualizer extends StatefulWidget {
-  /// Bar width: 2.5 in the player / regular rows, 3 in C-style round rows.
-  final double barWidth;
 
-  const _MiniEqualizer({this.barWidth = 2.5});
+class _MiniEqualizer extends StatefulWidget {
+  const _MiniEqualizer();
 
   @override
   State<_MiniEqualizer> createState() => _MiniEqualizerState();
@@ -2634,7 +1919,7 @@ class _MiniEqualizerState extends State<_MiniEqualizer>
                 Padding(
                   padding: EdgeInsets.only(right: i < 3 ? 2.5 : 0),
                   child: Container(
-                    width: widget.barWidth,
+                    width: 2.5,
                     height: _barHeight(i, motion),
                     decoration: BoxDecoration(
                       color: const Color(0xFFE00000),
@@ -2651,6 +1936,7 @@ class _MiniEqualizerState extends State<_MiniEqualizer>
 }
 
 /// Press feedback from the designs: scale to [scale] while pressed.
+
 class _ScaleOnPress extends StatefulWidget {
   final double scale;
   final VoidCallback onTap;
@@ -2688,6 +1974,7 @@ class _ScaleOnPressState extends State<_ScaleOnPress> {
 }
 
 /// Round transport button (vibe's prev/next: 50px #292929 circles).
+
 class _TransportCircle extends StatefulWidget {
   final double size;
   final Color bg;
@@ -2741,6 +2028,7 @@ class _TransportCircleState extends State<_TransportCircle> {
 
 /// Shuffle/repeat button with the designs' active dot underneath
 /// (vibe: red dot; window: white square dot; nightdrive: purple dot).
+
 class _DotIconButton extends StatelessWidget {
   final IconData icon;
   final bool active;
@@ -2792,32 +2080,20 @@ class _DotIconButton extends StatelessWidget {
   }
 }
 
-/// The main play/pause button, faced per theme by the caller:
-/// vibe 68px #292929 circle; window 64px white SQUARE (press = bg whitens
-/// + 1px downward shift); nightdrive 72px purple circle with glow.
+/// The main play/pause button: vibe's 68px #292929 circle, press scale
+/// 0.92 (140ms), icon crossfades on play-state changes.
+
 class _JuicePlayButton extends StatefulWidget {
   final double size;
   final Color bg;
-  final Color? pressedBg;
   final Color iconColor;
   final double iconSize;
-  final bool square;
-  final Color? borderColor;
-  final List<BoxShadow>? shadow;
-  final double pressScale;
-  final double pressDy;
 
   const _JuicePlayButton({
     required this.size,
     required this.bg,
-    this.pressedBg,
     required this.iconColor,
     required this.iconSize,
-    this.square = false,
-    this.borderColor,
-    this.shadow,
-    this.pressScale = 0.92,
-    this.pressDy = 0,
   });
 
   @override
@@ -2830,7 +2106,6 @@ class _JuicePlayButtonState extends State<_JuicePlayButton> {
   ProcessingState _processing = ProcessingState.idle;
 
   Future<void> _toggle() async {
-    Sfx.playToggle(AppSettings.juiceTheme);
     final player = controller.player;
     if (_processing == ProcessingState.completed) {
       await player.seek(Duration.zero);
@@ -2885,26 +2160,14 @@ class _JuicePlayButtonState extends State<_JuicePlayButton> {
           },
           onTapCancel: () => setState(() => _down = false),
           child: AnimatedScale(
-            scale: _down ? widget.pressScale : 1,
+            scale: _down ? 0.92 : 1,
             duration: juiceDur(context, 140),
-            child: AnimatedContainer(
-              duration: juiceDur(context, 150),
-              transform: Matrix4.translationValues(
-                0,
-                _down ? widget.pressDy : 0,
-                0,
-              ),
+            child: Container(
               width: widget.size,
               height: widget.size,
               decoration: BoxDecoration(
-                color: _down && widget.pressedBg != null
-                    ? widget.pressedBg
-                    : widget.bg,
-                shape: widget.square ? BoxShape.rectangle : BoxShape.circle,
-                border: widget.borderColor != null
-                    ? Border.all(color: widget.borderColor!)
-                    : null,
-                boxShadow: widget.shadow,
+                color: widget.bg,
+                shape: BoxShape.circle,
               ),
               child: content,
             ),
@@ -2923,30 +2186,13 @@ class _CoverCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = JuiceTheme.current;
-    final (radius, bg, borderColor, shadow) = switch (theme.id) {
-      'window' => (
-          0.0,
-          const Color(0xFF171717),
-          const Color(0xFF262626),
-          const <BoxShadow>[],
-        ),
-      'nightdrive' => (
-          15.0,
-          const Color(0xFF161616),
-          const Color(0xFF222222),
-          [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.75),
-              blurRadius: 56,
-              offset: const Offset(0, 28),
-            ),
-          ],
-        ),
-      _ => (
-          14.0,
-          const Color(0xFF1E1E1E),
-          null,
-          [
+    return AspectRatio(
+      aspectRatio: 1,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E1E1E),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.55),
               blurRadius: 44,
@@ -2954,20 +2200,8 @@ class _CoverCard extends StatelessWidget {
             ),
           ],
         ),
-    };
-    return AspectRatio(
-      aspectRatio: 1,
-      child: Container(
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(radius),
-          border: borderColor != null
-              ? Border.all(color: borderColor)
-              : null,
-          boxShadow: shadow,
-        ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(radius),
+          borderRadius: BorderRadius.circular(14),
           child: FutureBuilder<Uint8List?>(
             future: MediaLibrary.artwork(song),
             builder: (context, snapshot) {
@@ -2976,7 +2210,7 @@ class _CoverCard extends StatelessWidget {
                 return Image.memory(bytes, fit: BoxFit.cover);
               }
               return Container(
-                color: bg,
+                color: const Color(0xFF1E1E1E),
                 child: Icon(
                   Icons.music_note,
                   size: 96,
@@ -3033,7 +2267,7 @@ class _PlayerBody extends StatelessWidget {
     final theme = JuiceTheme.current;
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: theme.id == 'window' ? 24 : 20,
+        horizontal: 20,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3044,82 +2278,27 @@ class _PlayerBody extends StatelessWidget {
             stream: controller.player.playerStateStream,
             builder: (context, snapshot) {
               final playing = snapshot.data?.playing ?? false;
-              final pauseScale = theme.id == 'window'
-                  ? 0.985
-                  : theme.id == 'nightdrive'
-                      ? 0.93
-                      : 0.94;
               final motion = juiceMotionOn(context);
               return AnimatedScale(
-                scale: playing ? 1 : pauseScale,
+                scale: playing ? 1 : 0.94,
                 duration: motion
-                    ? Duration(
-                        milliseconds: theme.id == 'window' ? 600 : 420,
-                      )
+                    ? const Duration(milliseconds: 420)
                     : Duration.zero,
                 curve: _juiceCurve,
-                child: AnimatedOpacity(
-                  opacity: theme.id == 'window' ? (playing ? 1 : 0.88) : 1,
+                child: AnimatedSwitcher(
                   duration: motion
-                      ? const Duration(milliseconds: 250)
+                      ? const Duration(milliseconds: 240)
                       : Duration.zero,
-                  child: AnimatedSwitcher(
-                    duration: motion
-                        ? Duration(
-                            milliseconds: theme.id == 'nightdrive' ? 0 : 240,
-                          )
-                        : Duration.zero,
-                    child: _CoverCard(key: ValueKey<int>(song.id), song: song),
-                  ),
+                  child: _CoverCard(key: ValueKey<int>(song.id), song: song),
                 ),
               );
             },
           ),
-          SizedBox(height: theme.id == 'nightdrive' ? 28 : 24),
+          const SizedBox(height: 24),
           _titleBlock(theme),
           const SizedBox(height: 18),
-          if (theme.id == 'vibe')
-            const WaveformSeekBar()
-          else if (theme.id == 'window')
-            const _LineSeekBar(
-              trackHeight: 2,
-              trackColor: Color(0xFF333333),
-              fillColor: Color(0xFFEEEEEE),
-              thumbSize: 10,
-              thumbColor: Colors.white,
-              thumbRadius: 0,
-              dragScale: 1.3,
-              timeStyle: TextStyle(
-                fontFamily: 'Roboto Mono',
-                fontSize: 12,
-                color: Color(0xFFAAAAAA),
-              ),
-              paddedTimes: false,
-            )
-          else
-            const _LineSeekBar(
-              trackHeight: 4,
-              trackColor: Color(0xFF2A2A2A),
-              fillColor: Color(0xFF5800FF),
-              thumbSize: 12,
-              thumbColor: Colors.white,
-              thumbRadius: 6,
-              thumbShadow: [
-                BoxShadow(
-                  color: Color(0x99000000),
-                  blurRadius: 8,
-                  offset: Offset(0, 2),
-                ),
-              ],
-              dragScale: 1.35,
-              timeStyle: TextStyle(
-                fontFamily: 'Roboto Mono',
-                fontSize: 12,
-                color: Color(0xFF888888),
-              ),
-              paddedTimes: true,
-            ),
-          SizedBox(height: theme.id == 'vibe' ? 20 : 14),
+          const WaveformSeekBar(),
+          const SizedBox(height: 20),
           _controlsRow(theme),
           const Spacer(),
           _bottomToolbar(context, theme),
@@ -3130,104 +2309,18 @@ class _PlayerBody extends StatelessWidget {
   }
 
   Widget _topBar(BuildContext context, JuiceTheme theme) {
-    final back = IconButton(
-      icon: Icon(
-        Icons.keyboard_arrow_down,
-        size: 28,
-        color: theme.titleColor,
-      ),
-      onPressed: () => Navigator.of(context).pop(),
-    );
-    if (theme.id == 'window') {
-      return SizedBox(
-        height: 48,
-        child: Row(
-          children: [
-            back,
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text(
-                    'Now playing',
-                    style: TextStyle(
-                      fontFamily: 'Roboto',
-                      fontSize: 12,
-                      letterSpacing: 0.2,
-                      color: Color(0xFFAAAAAA),
-                    ),
-                  ),
-                  if (song.formatLabel.isNotEmpty)
-                    Text(
-                      song.formatLabel,
-                      style: const TextStyle(
-                        fontFamily: 'Roboto Mono',
-                        fontSize: 11,
-                        color: Color(0xFF666666),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            IconButton(
-              icon: const Icon(
-                Icons.favorite_border,
-                size: 24,
-                color: Color(0xFFEEEEEE),
-              ),
-              onPressed: null,
-            ),
-          ],
-        ),
-      );
-    }
-    if (theme.id == 'nightdrive') {
-      return SizedBox(
-        height: 48,
-        child: Row(
-          children: [
-            back,
-            const Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    'Now Playing',
-                    style: TextStyle(
-                      fontFamily: 'Roboto',
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
-                      color: Color(0xFFF7F7F7),
-                    ),
-                  ),
-                  SizedBox(height: 2),
-                  Text(
-                    'LOCAL FILES',
-                    style: TextStyle(
-                      fontFamily: 'Roboto Mono',
-                      fontSize: 10,
-                      letterSpacing: 0.8,
-                      color: Color(0xFF888888),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const IconButton(
-              icon: Icon(Icons.more_vert, size: 24, color: Color(0xFFF7F7F7)),
-              onPressed: null,
-            ),
-          ],
-        ),
-      );
-    }
-    // vibe
     return SizedBox(
       height: 44,
       child: Row(
         children: [
-          back,
+          IconButton(
+            icon: Icon(
+              Icons.keyboard_arrow_down,
+              size: 28,
+              color: theme.titleColor,
+            ),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
           const Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -3256,96 +2349,7 @@ class _PlayerBody extends StatelessWidget {
   }
 
   Widget _titleBlock(JuiceTheme theme) {
-    if (theme.id == 'window') {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            song.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'Roboto',
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              height: 1.18,
-              letterSpacing: -0.8,
-              color: Color(0xFFEEEEEE),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            song.artist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'Roboto',
-              fontSize: 15,
-              color: Color(0xFFAAAAAA),
-            ),
-          ),
-        ],
-      );
-    }
-    if (theme.id == 'nightdrive') {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  song.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'Roboto',
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    height: 1.18,
-                    letterSpacing: -0.7,
-                    color: Color(0xFFF7F7F7),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  song.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'Roboto',
-                    fontSize: 16,
-                    color: Color(0xFF888888),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (song.formatLabel.isNotEmpty) ...[
-            const SizedBox(width: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF161616),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: const Color(0xFF2A2A2A)),
-              ),
-              child: Text(
-                song.formatLabel,
-                style: const TextStyle(
-                  fontFamily: 'Roboto Mono',
-                  fontSize: 11,
-                  letterSpacing: 0.6,
-                  color: Color(0xFF888888),
-                ),
-              ),
-            ),
-          ],
-        ],
-      );
-    }
-    // vibe: title/artist left, red mini equalizer right.
+    // Title/artist left, red mini equalizer right.
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -3390,19 +2394,6 @@ class _PlayerBody extends StatelessWidget {
 
   Widget _controlsRow(JuiceTheme theme) {
     final player = controller.player;
-    final isWindow = theme.id == 'window';
-    final isNight = theme.id == 'nightdrive';
-    final shuffleIdle = isNight
-        ? const Color(0xFF888888)
-        : isWindow
-            ? const Color(0xFF666666)
-            : const Color(0xFF858585);
-    final shuffleActive = isNight ? const Color(0xFF6010FF) : Colors.white;
-    final dotColor = isNight
-        ? const Color(0xFF5800FF)
-        : isWindow
-            ? Colors.white
-            : const Color(0xFFE00000);
     final shuffleButton = StreamBuilder<bool>(
       stream: player.shuffleModeEnabledStream,
       initialData: player.shuffleModeEnabled,
@@ -3411,15 +2402,12 @@ class _PlayerBody extends StatelessWidget {
         return _DotIconButton(
           icon: Icons.shuffle,
           active: enabled,
-          idleColor: shuffleIdle,
-          activeColor: shuffleActive,
-          dotColor: dotColor,
-          squareDot: isWindow,
-          size: isNight ? 48 : 44,
-          onPressed: () {
-            Sfx.press(theme.id);
-            player.setShuffleModeEnabled(!enabled);
-          },
+          idleColor: const Color(0xFF858585),
+          activeColor: Colors.white,
+          dotColor: const Color(0xFFE00000),
+          squareDot: false,
+          size: 44,
+          onPressed: () => player.setShuffleModeEnabled(!enabled),
         );
       },
     );
@@ -3431,13 +2419,12 @@ class _PlayerBody extends StatelessWidget {
         return _DotIconButton(
           icon: mode == LoopMode.one ? Icons.repeat_one : Icons.repeat,
           active: mode != LoopMode.off,
-          idleColor: shuffleIdle,
-          activeColor: shuffleActive,
-          dotColor: dotColor,
-          squareDot: isWindow,
-          size: isNight ? 48 : 44,
+          idleColor: const Color(0xFF858585),
+          activeColor: Colors.white,
+          dotColor: const Color(0xFFE00000),
+          squareDot: false,
+          size: 44,
           onPressed: () {
-            Sfx.press(theme.id);
             final next = switch (mode) {
               LoopMode.off => LoopMode.all,
               LoopMode.all => LoopMode.one,
@@ -3448,88 +2435,28 @@ class _PlayerBody extends StatelessWidget {
         );
       },
     );
-    void prev() {
-      Sfx.press(theme.id);
-      controller.smartPrevious();
-    }
-
-    void next() {
-      Sfx.press(theme.id);
-      player.seekToNext();
-    }
-
-    final Widget prevButton;
-    final Widget nextButton;
-    if (theme.id == 'vibe') {
-      prevButton = _TransportCircle(
-        size: 50,
-        bg: const Color(0xFF292929),
-        icon: Icons.skip_previous,
-        iconColor: const Color(0xFFEEEEEE),
-        iconSize: 26,
-        onPressed: prev,
-      );
-      nextButton = _TransportCircle(
-        size: 50,
-        bg: const Color(0xFF292929),
-        icon: Icons.skip_next,
-        iconColor: const Color(0xFFEEEEEE),
-        iconSize: 26,
-        onPressed: next,
-      );
-    } else {
-      prevButton = IconButton(
-        icon: const Icon(Icons.skip_previous),
-        iconSize: 28,
-        color: theme.titleColor,
-        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-        onPressed: prev,
-      );
-      nextButton = IconButton(
-        icon: const Icon(Icons.skip_next),
-        iconSize: 28,
-        color: theme.titleColor,
-        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-        onPressed: next,
-      );
-    }
-    final Widget playButton;
-    if (isWindow) {
-      playButton = const _JuicePlayButton(
-        size: 64,
-        bg: Color(0xFFEEEEEE),
-        pressedBg: Colors.white,
-        iconColor: Colors.black,
-        iconSize: 26,
-        square: true,
-        borderColor: Color(0xFFEEEEEE),
-        pressScale: 1,
-        pressDy: 1,
-      );
-    } else if (isNight) {
-      playButton = const _JuicePlayButton(
-        size: 72,
-        bg: Color(0xFF5800FF),
-        pressedBg: Color(0xFF6010FF),
-        iconColor: Colors.white,
-        iconSize: 28,
-        shadow: [
-          BoxShadow(
-            color: Color(0x595800FF),
-            blurRadius: 28,
-            offset: Offset(0, 12),
-          ),
-        ],
-        pressScale: 0.93,
-      );
-    } else {
-      playButton = const _JuicePlayButton(
-        size: 68,
-        bg: Color(0xFF292929),
-        iconColor: Color(0xFFEEEEEE),
-        iconSize: 26,
-      );
-    }
+    final prevButton = _TransportCircle(
+      size: 50,
+      bg: const Color(0xFF292929),
+      icon: Icons.skip_previous,
+      iconColor: const Color(0xFFEEEEEE),
+      iconSize: 26,
+      onPressed: () => controller.smartPrevious(),
+    );
+    final nextButton = _TransportCircle(
+      size: 50,
+      bg: const Color(0xFF292929),
+      icon: Icons.skip_next,
+      iconColor: const Color(0xFFEEEEEE),
+      iconSize: 26,
+      onPressed: () => player.seekToNext(),
+    );
+    const playButton = _JuicePlayButton(
+      size: 68,
+      bg: Color(0xFF292929),
+      iconColor: Color(0xFFEEEEEE),
+      iconSize: 26,
+    );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [shuffleButton, prevButton, playButton, nextButton, repeatButton],
@@ -3537,106 +2464,7 @@ class _PlayerBody extends StatelessWidget {
   }
 
   Widget _bottomToolbar(BuildContext context, JuiceTheme theme) {
-    if (theme.id == 'window') {
-      Widget half(IconData icon, String label, VoidCallback onTap) {
-        return Expanded(
-          child: InkWell(
-            onTap: onTap,
-            child: SizedBox(
-              height: 52,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 18, color: const Color(0xFFAAAAAA)),
-                  const SizedBox(width: 8),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontFamily: 'Roboto',
-                      fontSize: 13,
-                      color: Color(0xFFAAAAAA),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      }
-
-      return Container(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Color(0xFF262626))),
-        ),
-        child: Row(
-          children: [
-            half(Icons.music_note, 'Lyrics', () {
-              Sfx.press(theme.id);
-              openLyricsDrawer(context, song);
-            }),
-            Container(width: 1, height: 52, color: const Color(0xFF262626)),
-            half(Icons.format_list_bulleted, 'Up Next', () {
-              Sfx.press(theme.id);
-              openQueueDrawer(context);
-            }),
-          ],
-        ),
-      );
-    }
-    if (theme.id == 'nightdrive') {
-      Widget capsule(IconData icon, String label, VoidCallback onTap) {
-        return Expanded(
-          child: _ScaleOnPress(
-            scale: 0.97,
-            onTap: onTap,
-            child: Container(
-              height: 44,
-              decoration: BoxDecoration(
-                color: const Color(0xFF161616),
-                borderRadius: BorderRadius.circular(40),
-                border: Border.all(color: const Color(0xFF2A2A2A)),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 18, color: const Color(0xFFF7F7F7)),
-                  const SizedBox(width: 8),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontFamily: 'Roboto',
-                      fontSize: 14,
-                      color: Color(0xFFF7F7F7),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      }
-
-      return Container(
-        padding: const EdgeInsets.only(top: 12),
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Color(0xFF171717))),
-        ),
-        child: Row(
-          children: [
-            capsule(Icons.lyrics_outlined, 'Lyrics', () {
-              Sfx.press(theme.id);
-              openLyricsDrawer(context, song);
-            }),
-            const SizedBox(width: 12),
-            capsule(Icons.queue_music, 'Up Next', () {
-              Sfx.press(theme.id);
-              openQueueDrawer(context);
-            }),
-          ],
-        ),
-      );
-    }
-    // vibe: two quiet mono tool buttons, Lyrics left / Up Next right.
+    // Two quiet mono tool buttons, Lyrics left / Up Next right.
     Widget tool(IconData icon, String label, VoidCallback onTap) {
       return _ScaleOnPress(
         scale: 0.96,
@@ -3669,11 +2497,9 @@ class _PlayerBody extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         tool(Icons.chat_bubble_outline, 'LYRICS', () {
-          Sfx.press(theme.id);
           openLyricsDrawer(context, song);
         }),
         tool(Icons.format_list_bulleted, 'UP NEXT', () {
-          Sfx.press(theme.id);
           openQueueDrawer(context);
         }),
       ],
@@ -3692,6 +2518,7 @@ class _PlayerBody extends StatelessWidget {
 /// elapsed / remaining times in Roboto Mono and exactly 27 waveform bars
 /// in the design's own height sequence — played bars white, the rest
 /// #444444 (120ms color transition).
+
 class WaveformSeekBar extends StatefulWidget {
   const WaveformSeekBar({super.key});
 
@@ -3839,187 +2666,3 @@ class _WaveformSeekBarState extends State<WaveformSeekBar> {
 /// The line-style seek used by window (2px line, 10px SQUARE white thumb
 /// scaling 1.3 while dragging) and nightdrive (4px rounded track, purple
 /// fill, 12px white round knob scaling 1.35). Times sit in a row below.
-class _LineSeekBar extends StatefulWidget {
-  final double trackHeight;
-  final Color trackColor;
-  final Color fillColor;
-  final double thumbSize;
-  final Color thumbColor;
-  final double thumbRadius;
-  final List<BoxShadow>? thumbShadow;
-  final double dragScale;
-  final TextStyle timeStyle;
-  final bool paddedTimes;
-
-  const _LineSeekBar({
-    required this.trackHeight,
-    required this.trackColor,
-    required this.fillColor,
-    required this.thumbSize,
-    required this.thumbColor,
-    required this.thumbRadius,
-    this.thumbShadow,
-    required this.dragScale,
-    required this.timeStyle,
-    required this.paddedTimes,
-  });
-
-  @override
-  State<_LineSeekBar> createState() => _LineSeekBarState();
-}
-
-class _LineSeekBarState extends State<_LineSeekBar> {
-  Duration? _dragPos;
-  Duration? _holdPos;
-  bool _dragging = false;
-  StreamSubscription<int?>? _sub;
-
-  @override
-  void initState() {
-    super.initState();
-    _sub = controller.player.currentIndexStream.listen((_) {
-      _holdPos = null;
-    });
-  }
-
-  @override
-  void dispose() {
-    _sub?.cancel();
-    super.dispose();
-  }
-
-  Duration _effective(Duration streamPos) {
-    if (_dragPos != null) return _dragPos!;
-    final hold = _holdPos;
-    if (hold != null &&
-        (streamPos - hold).abs() > const Duration(seconds: 1)) {
-      return hold;
-    }
-    return streamPos;
-  }
-
-  String _fmt(Duration d) {
-    if (!widget.paddedTimes) return formatDuration(d);
-    final m = d.inMinutes.toString().padLeft(2, '0');
-    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final player = controller.player;
-    return StreamBuilder<Duration>(
-      stream: player.positionStream,
-      initialData: player.position,
-      builder: (context, snapshot) {
-        final duration = player.duration ?? Duration.zero;
-        final streamPos = snapshot.data ?? Duration.zero;
-        var display = _effective(streamPos);
-        if (display > duration) display = duration;
-        if (display < Duration.zero) display = Duration.zero;
-        final progress = duration.inMilliseconds > 0
-            ? (display.inMilliseconds / duration.inMilliseconds)
-                .clamp(0.0, 1.0)
-            : 0.0;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              height: 44,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  void updateDrag(double dx) {
-                    if (duration.inMilliseconds <= 0 || width <= 0) return;
-                    final f = (dx / width).clamp(0.0, 1.0);
-                    setState(() {
-                      _dragging = true;
-                      _dragPos = duration * f;
-                    });
-                  }
-
-                  void commit() {
-                    final target = _dragPos;
-                    setState(() {
-                      _dragging = false;
-                      _dragPos = null;
-                      if (target != null) _holdPos = target;
-                    });
-                    if (target != null) player.seek(target);
-                  }
-
-                  final thumbTop = (44 - widget.thumbSize) / 2;
-                  final trackTop = (44 - widget.trackHeight) / 2;
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragStart: (d) =>
-                        updateDrag(d.localPosition.dx),
-                    onHorizontalDragUpdate: (d) =>
-                        updateDrag(d.localPosition.dx),
-                    onHorizontalDragEnd: (_) => commit(),
-                    onTapDown: (d) => updateDrag(d.localPosition.dx),
-                    onTapUp: (_) => commit(),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: trackTop,
-                          child: Container(
-                            height: widget.trackHeight,
-                            decoration: BoxDecoration(
-                              color: widget.trackColor,
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          left: 0,
-                          top: trackTop,
-                          width: progress * width,
-                          child: Container(
-                            height: widget.trackHeight,
-                            decoration: BoxDecoration(
-                              color: widget.fillColor,
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          left: progress * width - widget.thumbSize / 2,
-                          top: thumbTop,
-                          child: AnimatedScale(
-                            scale: _dragging ? widget.dragScale : 1,
-                            duration: juiceDur(context, 150),
-                            child: Container(
-                              width: widget.thumbSize,
-                              height: widget.thumbSize,
-                              decoration: BoxDecoration(
-                                color: widget.thumbColor,
-                                borderRadius:
-                                    BorderRadius.circular(widget.thumbRadius),
-                                boxShadow: widget.thumbShadow,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(_fmt(display), style: widget.timeStyle),
-                Text('-${_fmt(duration - display)}', style: widget.timeStyle),
-              ],
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
