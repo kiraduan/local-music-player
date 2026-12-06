@@ -106,7 +106,8 @@ class MainActivity : AudioServiceActivity() {
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE,
-            MediaStore.Audio.Media.GENRE
+            MediaStore.Audio.Media.GENRE,
+            MediaStore.Audio.Media.DATA
         )
         val selection =
             "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
@@ -121,6 +122,7 @@ class MainActivity : AudioServiceActivity() {
             val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
             val genreCol = cursor.getColumnIndex(MediaStore.Audio.Media.GENRE)
+            val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
                 songs.add(
@@ -133,6 +135,7 @@ class MainActivity : AudioServiceActivity() {
                         "duration" to cursor.getLong(durCol),
                         "mime" to (if (mimeCol >= 0) cursor.getString(mimeCol) else null),
                         "genre" to (if (genreCol >= 0) cursor.getString(genreCol) else null),
+                        "path" to (if (dataCol >= 0) cursor.getString(dataCol) else null),
                         "uri" to ContentUris.withAppendedId(collection, id).toString()
                     )
                 )
