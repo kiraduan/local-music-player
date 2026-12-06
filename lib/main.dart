@@ -38,6 +38,13 @@ class Song {
   final String uri;
   final String genre;
 
+  /// MediaStore MIME type (e.g. "audio/flac"); '' when unknown.
+  final String mimeType;
+
+  /// Absolute file path (MediaStore DATA column); '' when unavailable
+  /// (scoped storage may withhold it on some devices).
+  final String path;
+
   const Song({
     required this.id,
     required this.title,
@@ -47,6 +54,8 @@ class Song {
     required this.durationMs,
     required this.uri,
     required this.genre,
+    this.mimeType = '',
+    this.path = '',
   });
 
   factory Song.fromMap(Map<dynamic, dynamic> m) {
@@ -64,10 +73,47 @@ class Song {
       durationMs: (m['duration'] as num?)?.toInt() ?? 0,
       uri: m['uri'] as String,
       genre: str(m['genre'], '未知流派'),
+      mimeType: (m['mime'] as String?) ?? '',
+      path: (m['path'] as String?) ?? '',
     );
   }
 
   Duration get duration => Duration(milliseconds: durationMs);
+
+  /// Short uppercase format label ("FLAC", "MP3", ...) derived from the
+  /// MIME type; '' when the type is unknown.
+  String get formatLabel {
+    switch (mimeType.toLowerCase()) {
+      case 'audio/flac':
+      case 'audio/x-flac':
+        return 'FLAC';
+      case 'audio/mpeg':
+      case 'audio/mp3':
+        return 'MP3';
+      case 'audio/ogg':
+        return 'OGG';
+      case 'audio/opus':
+        return 'OPUS';
+      case 'audio/mp4':
+      case 'audio/x-m4a':
+      case 'audio/m4a':
+        return 'M4A';
+      case 'audio/aac':
+        return 'AAC';
+      case 'audio/x-wav':
+      case 'audio/wav':
+      case 'audio/wave':
+        return 'WAV';
+      case 'audio/x-ms-wma':
+        return 'WMA';
+      default:
+        final slash = mimeType.indexOf('/');
+        if (slash >= 0 && slash < mimeType.length - 1) {
+          return mimeType.substring(slash + 1).toUpperCase();
+        }
+        return '';
+    }
+  }
 }
 
 class MediaLibrary {
@@ -174,6 +220,44 @@ class PlayerController {
     } else {
       await player.seekToPrevious();
     }
+  }
+
+  // --- Sleep timer (v2.0.4, session-only, never persisted) ---------------
+  // Lives here, not in the player page, so it keeps running when the
+  // page is popped. Firing does exactly one thing: pause playback.
+
+  Timer? _sleepTimer;
+
+  /// When the active sleep timer fires; null when no timer is set.
+  DateTime? sleepDeadline;
+
+  /// The duration the user picked (15/30/60 min); null when off.
+  Duration? sleepTimerDuration;
+
+  /// Set (or replace) the sleep timer; null turns it off.
+  void setSleepTimer(Duration? duration) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    sleepTimerDuration = duration;
+    if (duration == null) {
+      sleepDeadline = null;
+      return;
+    }
+    sleepDeadline = DateTime.now().add(duration);
+    _sleepTimer = Timer(duration, () {
+      _sleepTimer = null;
+      sleepDeadline = null;
+      sleepTimerDuration = null;
+      player.pause();
+    });
+  }
+
+  /// Time left on the active sleep timer; null when off.
+  Duration? get sleepTimeRemaining {
+    final deadline = sleepDeadline;
+    if (deadline == null) return null;
+    final left = deadline.difference(DateTime.now());
+    return left.isNegative ? Duration.zero : left;
   }
 }
 
@@ -718,6 +802,299 @@ class _LyricsLines extends StatelessWidget {
         }
         return list(idx);
       },
+    );
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// Player page menu (v2.0.4): the top-right three-dot button on the player
+// page opens this sheet with two entries — 睡眠定时 (sleep timer; state
+// lives in PlayerController, so it survives page pops) and 歌曲信息
+// (song info). Sub-views swap in place inside the one sheet. Same drawer
+// skin as the lyrics / up-next sheets above.
+// ---------------------------------------------------------------------------
+
+void openPlayerMenu(BuildContext context, Song song) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.6),
+    builder: (_) => _PlayerMenuSheet(song: song),
+  );
+}
+
+enum _MenuView { root, timer, info }
+
+class _PlayerMenuSheet extends StatefulWidget {
+  final Song song;
+
+  const _PlayerMenuSheet({required this.song});
+
+  @override
+  State<_PlayerMenuSheet> createState() => _PlayerMenuSheetState();
+}
+
+class _PlayerMenuSheetState extends State<_PlayerMenuSheet> {
+  _MenuView _view = _MenuView.root;
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    // Tick once a second so the sleep-timer countdown labels stay live
+    // while the sheet is open.
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _DrawerShell(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _drawerHeader(
+            context,
+            title: switch (_view) {
+              _MenuView.root => 'Menu',
+              _MenuView.timer => 'Sleep Timer',
+              _MenuView.info => 'Song Info',
+            },
+          ),
+          switch (_view) {
+            _MenuView.root => _rootView(),
+            _MenuView.timer => _timerView(),
+            _MenuView.info => _infoView(),
+          },
+          const SizedBox(height: 12),
+        ],
+      ),
+    );
+  }
+
+  // --- Root: the two entries ---------------------------------------------
+
+  Widget _rootView() {
+    final remaining = controller.sleepTimeRemaining;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _menuRow(
+          icon: Icons.timer_outlined,
+          label: '睡眠定时',
+          trailing:
+              remaining == null ? '关闭' : '还剩 ${formatDuration(remaining)}',
+          onTap: () => setState(() => _view = _MenuView.timer),
+        ),
+        _menuRow(
+          icon: Icons.info_outline,
+          label: '歌曲信息',
+          onTap: () => setState(() => _view = _MenuView.info),
+        ),
+      ],
+    );
+  }
+
+  Widget _menuRow({
+    required IconData icon,
+    required String label,
+    String? trailing,
+    required VoidCallback onTap,
+  }) {
+    final theme = JuiceTheme.current;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: const Color(0xFFEEEEEE)),
+            const SizedBox(width: 14),
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: theme.fontFamily,
+                fontSize: 15,
+                color: const Color(0xFFEEEEEE),
+              ),
+            ),
+            const Spacer(),
+            if (trailing != null)
+              Text(
+                trailing,
+                style: TextStyle(
+                  fontFamily: theme.monoFamily,
+                  fontSize: 11,
+                  color: const Color(0xFF858585),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // --- Sleep timer options -------------------------------------------------
+
+  Widget _timerView() {
+    final theme = JuiceTheme.current;
+    final remaining = controller.sleepTimeRemaining;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (remaining != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '还剩 ${formatDuration(remaining)} 后暂停播放',
+                style: TextStyle(
+                  fontFamily: theme.monoFamily,
+                  fontSize: 11,
+                  color: const Color(0xFF858585),
+                ),
+              ),
+            ),
+          ),
+        _timerOption(label: '关闭', value: null),
+        _timerOption(label: '15 分钟', value: const Duration(minutes: 15)),
+        _timerOption(label: '30 分钟', value: const Duration(minutes: 30)),
+        _timerOption(label: '60 分钟', value: const Duration(minutes: 60)),
+        _backRow(),
+      ],
+    );
+  }
+
+  Widget _timerOption({required String label, required Duration? value}) {
+    final theme = JuiceTheme.current;
+    final selected = controller.sleepTimerDuration == value;
+    return InkWell(
+      onTap: () {
+        controller.setSleepTimer(value);
+        Navigator.of(context).pop();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        child: Row(
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: theme.fontFamily,
+                fontSize: 15,
+                color: const Color(0xFFEEEEEE),
+              ),
+            ),
+            const Spacer(),
+            if (selected)
+              const Icon(
+                Icons.check,
+                size: 18,
+                color: Color(0xFFE00000),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // --- Song info -------------------------------------------------------------
+
+  Widget _infoView() {
+    final song = widget.song;
+    final format = song.formatLabel.isNotEmpty
+        ? song.formatLabel
+        : (song.mimeType.isNotEmpty ? song.mimeType : '未知');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _infoRow(label: '标题', value: song.title),
+        _infoRow(label: '歌手', value: song.artist),
+        _infoRow(label: '专辑', value: song.album),
+        _infoRow(label: '格式', value: format),
+        _infoRow(label: '时长', value: formatDuration(song.duration)),
+        if (song.path.isNotEmpty)
+          _infoRow(label: '文件路径', value: song.path, mono: true),
+        _backRow(),
+      ],
+    );
+  }
+
+  Widget _infoRow({
+    required String label,
+    required String value,
+    bool mono = false,
+  }) {
+    final theme = JuiceTheme.current;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: theme.fontFamily,
+                fontSize: 13,
+                color: const Color(0xFF858585),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              maxLines: mono ? 3 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: mono ? theme.monoFamily : theme.fontFamily,
+                fontSize: mono ? 11 : 14,
+                height: 1.35,
+                color: const Color(0xFFEEEEEE),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _backRow() {
+    final theme = JuiceTheme.current;
+    return InkWell(
+      onTap: () => setState(() => _view = _MenuView.root),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.arrow_back,
+              size: 18,
+              color: Color(0xFF858585),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '返回',
+              style: TextStyle(
+                fontFamily: theme.fontFamily,
+                fontSize: 14,
+                color: const Color(0xFF858585),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -2228,39 +2605,169 @@ class PlayerPage extends StatelessWidget {
   }
 }
 
-class _PlayerBody extends StatelessWidget {
+class _PlayerBody extends StatefulWidget {
   final Song song;
 
   const _PlayerBody({required this.song});
 
   @override
+  State<_PlayerBody> createState() => _PlayerBodyState();
+}
+
+class _PlayerBodyState extends State<_PlayerBody>
+    with SingleTickerProviderStateMixin {
+  // Drag-down-to-dismiss (v2.0.3): pulling down on the artwork or on
+  // the empty area above the bottom toolbar drags the whole page along
+  // with the finger; releasing past [_dismissDistance] (or with a
+  // downward fling past [_dismissVelocity]) slides the page the rest
+  // of the way off and pops back to the library, anything less springs
+  // back into place. With motion off there is no follow-finger — a
+  // decisive pull just pops. The drag zones deliberately cover only
+  // non-interactive areas, so the seek bar, the transport buttons and
+  // the chevron never compete with the gesture; and popping the route
+  // never touches the global player, so playback continues
+  // uninterrupted on the home mini bar.
+  static const double _dismissDistance = 120;
+  static const double _dismissVelocity = 700;
+
+  double _dragOffset = 0;
+  double _dragAccum = 0;
+  bool _popped = false;
+
+  late final AnimationController _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 260),
+  );
+  Animation<double>? _settleAnim;
+  int _settleGen = 0;
+
+  @override
+  void dispose() {
+    _settle.dispose();
+    super.dispose();
+  }
+
+  void _settleListener() {
+    final anim = _settleAnim;
+    if (anim == null || !mounted) return;
+    setState(() => _dragOffset = anim.value);
+  }
+
+  /// Animate [_dragOffset] to [target] on the juice curve;
+  /// [onComplete] runs if this animation is the one that finishes.
+  void _settleTo(double target, {VoidCallback? onComplete}) {
+    final gen = ++_settleGen;
+    _settleAnim?.removeListener(_settleListener);
+    _settleAnim = Tween<double>(begin: _dragOffset, end: target).animate(
+      CurvedAnimation(parent: _settle, curve: _juiceCurve),
+    );
+    _settleAnim!.addListener(_settleListener);
+    void statusListener(AnimationStatus status) {
+      if (status != AnimationStatus.completed) return;
+      _settle.removeStatusListener(statusListener);
+      _settleAnim?.removeListener(_settleListener);
+      if (gen == _settleGen && mounted) onComplete?.call();
+    }
+
+    _settle.addStatusListener(statusListener);
+    _settle.forward(from: 0);
+  }
+
+  void _onDragStart(DragStartDetails _) {
+    _settleGen++;
+    _settle.stop();
+    _dragAccum = _dragOffset;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    final dy = details.primaryDelta ?? 0;
+    if (dy == 0) return;
+    _dragAccum = (_dragAccum + dy).clamp(0.0, double.infinity);
+    if (juiceMotionOn(context) && _dragAccum != _dragOffset) {
+      setState(() => _dragOffset = _dragAccum);
+    }
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    _finishDrag(details.primaryVelocity ?? 0);
+  }
+
+  void _onDragCancel() => _finishDrag(0);
+
+  void _finishDrag(double velocity) {
+    final motion = juiceMotionOn(context);
+    final distance = motion ? _dragOffset : _dragAccum;
+    final dismiss = distance > _dismissDistance || velocity > _dismissVelocity;
+    _dragAccum = 0;
+    if (!motion) {
+      if (dismiss && !_popped) {
+        _popped = true;
+        Navigator.of(context).pop();
+      }
+      return;
+    }
+    if (dismiss) {
+      final height = MediaQuery.of(context).size.height;
+      _settleTo(
+        height,
+        onComplete: () {
+          if (!_popped) {
+            _popped = true;
+            Navigator.of(context).pop();
+          }
+        },
+      );
+    } else if (_dragOffset > 0) {
+      _settleTo(0);
+    }
+  }
+
+  /// A vertical-drag zone for the dismiss gesture (see the note on the
+  /// state fields): opaque, so empty areas still catch the drag.
+  Widget _dragZone({required Widget child}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: _onDragStart,
+      onVerticalDragUpdate: _onDragUpdate,
+      onVerticalDragEnd: _onDragEnd,
+      onVerticalDragCancel: _onDragCancel,
+      child: child,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = JuiceTheme.current;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: 20,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _topBar(context, theme),
-          const SizedBox(height: 14),
+    return Transform.translate(
+      offset: Offset(0, _dragOffset),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _topBar(context, theme),
+            const SizedBox(height: 14),
           StreamBuilder<PlayerState>(
             stream: controller.player.playerStateStream,
             builder: (context, snapshot) {
               final playing = snapshot.data?.playing ?? false;
               final motion = juiceMotionOn(context);
-              return AnimatedScale(
-                scale: playing ? 1 : 0.94,
-                duration: motion
-                    ? const Duration(milliseconds: 420)
-                    : Duration.zero,
-                curve: _juiceCurve,
-                child: AnimatedSwitcher(
+              return _dragZone(
+                child: AnimatedScale(
+                  scale: playing ? 1 : 0.94,
                   duration: motion
-                      ? const Duration(milliseconds: 240)
+                      ? const Duration(milliseconds: 420)
                       : Duration.zero,
-                  child: _CoverCard(key: ValueKey<int>(song.id), song: song),
+                  curve: _juiceCurve,
+                  child: AnimatedSwitcher(
+                    duration: motion
+                        ? const Duration(milliseconds: 240)
+                        : Duration.zero,
+                    child: _CoverCard(
+                      key: ValueKey<int>(widget.song.id),
+                      song: widget.song,
+                    ),
+                  ),
                 ),
               );
             },
@@ -2271,10 +2778,11 @@ class _PlayerBody extends StatelessWidget {
           const WaveformSeekBar(),
           const SizedBox(height: 20),
           _controlsRow(theme),
-          const Spacer(),
+          Expanded(child: _dragZone(child: const SizedBox.expand())),
           _bottomToolbar(context, theme),
           const SizedBox(height: 10),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2310,9 +2818,16 @@ class _PlayerBody extends StatelessWidget {
               ],
             ),
           ),
-          const IconButton(
-            icon: Icon(Icons.more_vert, size: 24, color: Color(0xFFEEEEEE)),
-            onPressed: null,
+          IconButton(
+            icon: const Icon(
+              Icons.more_vert,
+              size: 24,
+              color: Color(0xFFEEEEEE),
+            ),
+            onPressed: () => openPlayerMenu(
+              context,
+              controller.currentSong ?? widget.song,
+            ),
           ),
         ],
       ),
@@ -2329,7 +2844,7 @@ class _PlayerBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                song.title,
+                widget.song.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -2342,7 +2857,7 @@ class _PlayerBody extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                song.artist,
+                widget.song.artist,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -2468,7 +2983,7 @@ class _PlayerBody extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         tool(Icons.chat_bubble_outline, 'LYRICS', () {
-          openLyricsDrawer(context, song);
+          openLyricsDrawer(context, widget.song);
         }),
         tool(Icons.format_list_bulleted, 'UP NEXT', () {
           openQueueDrawer(context);
