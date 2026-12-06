@@ -185,16 +185,7 @@ final PlayerController controller = PlayerController();
 // ---------------------------------------------------------------------------
 
 class AppSettings {
-  static const _kListDividers = 'list_dividers';
-  static const _kCornerStyle = 'corner_style';
   static const _kMotionEnabled = 'motion_enabled';
-
-  /// Library row dividers (Juice library A shows them, B hides them).
-  static bool listDividers = true;
-
-  /// Corner style for the library: 'regular' （规整， A radii) or
-  /// 'round' （圆润， larger radii on rows/search).
-  static String cornerStyle = 'regular';
 
   /// Master motion toggle; the system reduced-motion setting is also
   /// honored (see juiceMotionOn).
@@ -203,31 +194,9 @@ class AppSettings {
   static Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      listDividers = prefs.getBool(_kListDividers) ?? true;
-      cornerStyle = prefs.getString(_kCornerStyle) ?? 'regular';
       motionEnabled = prefs.getBool(_kMotionEnabled) ?? true;
     } catch (_) {
       // Keep the defaults when storage is unavailable.
-    }
-  }
-
-  static Future<void> setListDividers(bool value) async {
-    listDividers = value;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_kListDividers, value);
-    } catch (_) {
-      // Non-fatal: the choice still applies for this session.
-    }
-  }
-
-  static Future<void> setCornerStyle(String value) async {
-    cornerStyle = value;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kCornerStyle, value);
-    } catch (_) {
-      // Non-fatal: the choice still applies for this session.
     }
   }
 
@@ -805,6 +774,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   _LoadState _state = _LoadState.loading;
+  bool _refreshing = false;
   List<Song> _songs = const [];
   int? _currentIndex;
   StreamSubscription<int?>? _indexSub;
@@ -897,6 +867,47 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// Manual re-scan from the AppBar refresh button. Unlike [_load] this
+  /// keeps the current list on screen (no full loading-state flip, so the
+  /// tab bar / mini bar stay put) and preserves tab/group/search state.
+  /// The button icon spins while the query runs, with a minimum visible
+  /// duration: a local MediaStore query can finish inside a single frame,
+  /// which made the old wiring (flip to the loading state and back) feel
+  /// completely dead. A brief SnackBar confirms the new track count; a
+  /// failed query keeps the old list instead of wiping it.
+  Future<void> _refresh() async {
+    if (_refreshing || _state != _LoadState.ready) return;
+    setState(() => _refreshing = true);
+    final stopwatch = Stopwatch()..start();
+    try {
+      final songs = await MediaLibrary.querySongs();
+      if (!mounted) return;
+      setState(() => _songs = songs);
+      if (_query.isNotEmpty) _applyQuery(_query);
+      const minSpin = Duration(milliseconds: 600);
+      if (stopwatch.elapsed < minSpin) {
+        await Future<void>.delayed(minSpin - stopwatch.elapsed);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('已重新扫描，共 ${_songs.length} 首'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('重新扫描失败，请重试'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
   bool _isCurrent(Song song, List<Song> list) {
     return controller.queue.isNotEmpty &&
         _currentIndex != null &&
@@ -931,7 +942,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Search field from the Juice library designs (h44; #1B1B1B face,
-  /// #242424 border, radius 6 regular / 10 round). Follows library B:
+  /// #242424 border, radius 6). Follows library B:
   /// on focus the surface shifts to #242424 and the border lightens to
   /// #3A3A3A. Live-filters by title/artist.
   Widget _searchBar() {
@@ -944,9 +955,7 @@ class _HomePageState extends State<HomePage> {
           color: _searchFocused
               ? const Color(0xFF242424)
               : const Color(0xFF1B1B1B),
-          borderRadius: BorderRadius.circular(
-            AppSettings.cornerStyle == 'round' ? 10 : 6,
-          ),
+          borderRadius: BorderRadius.circular(6),
           border: Border.all(
             color: _searchFocused
                 ? const Color(0xFF3A3A3A)
@@ -1047,9 +1056,18 @@ class _HomePageState extends State<HomePage> {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: _refreshing
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: theme.playingColor,
+                    ),
+                  )
+                : const Icon(Icons.refresh),
             tooltip: '重新扫描',
-            onPressed: _state == _LoadState.loading ? null : _load,
+            onPressed: _refreshing ? null : _refresh,
           ),
         ],
       ),
@@ -1255,9 +1273,8 @@ class _HomePageState extends State<HomePage> {
         constraints: const BoxConstraints(minHeight: 58),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
         decoration: BoxDecoration(
-          border: AppSettings.listDividers
-              ? const Border(bottom: BorderSide(color: Color(0xFF1E1E1E)))
-              : null,
+          border:
+              const Border(bottom: BorderSide(color: Color(0xFF1E1E1E))),
         ),
         child: Row(
           children: [
@@ -1405,10 +1422,8 @@ class _VibeSongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 圆角风格 switches the row/search radii (flat A row vs rounded);
-    // 列表分隔线 toggles the hairline (A vs B).
-    final round = AppSettings.cornerStyle == 'round';
-    final showDivider = AppSettings.listDividers && !round;
+    // Row radii and the hairline divider are fixed at Juice library A's
+    // values (both toggles dropped by Duan in v2.0.2).
     final row = InkWell(
       onTap: onTap,
       highlightColor: const Color(0xFF212121),
@@ -1420,10 +1435,8 @@ class _VibeSongRow extends StatelessWidget {
           color: isCurrent
               ? const Color(0xFF191919)
               : Colors.transparent,
-          borderRadius: round ? BorderRadius.circular(10) : null,
-          border: showDivider
-              ? const Border(bottom: BorderSide(color: Color(0xFF1E1E1E)))
-              : null,
+          border:
+              const Border(bottom: BorderSide(color: Color(0xFF1E1E1E))),
         ),
         child: Row(
           children: [
@@ -1475,12 +1488,6 @@ class _VibeSongRow extends StatelessWidget {
         ),
       ),
     );
-    if (round) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-        child: row,
-      );
-    }
     return row;
   }
 }
@@ -1748,42 +1755,6 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
         children: [
-          header('主题细节'),
-          SwitchListTile(
-            title: const Text('列表分隔线'),
-            subtitle: const Text('歌曲行之间的细分隔线'),
-            value: AppSettings.listDividers,
-            onChanged: (v) async {
-              await AppSettings.setListDividers(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          const ListTile(
-            title: Text('圆角风格'),
-            subtitle: Text('歌曲行与搜索框的圆角大小'),
-          ),
-          RadioGroup<String>(
-            groupValue: AppSettings.cornerStyle,
-            onChanged: (v) async {
-              if (v == null) return;
-              await AppSettings.setCornerStyle(v);
-              if (mounted) setState(() {});
-            },
-            child: const Column(
-              children: [
-                RadioListTile<String>(
-                  value: 'regular',
-                  title: Text('规整'),
-                  subtitle: Text('设计 A/B 的小圆角'),
-                ),
-                RadioListTile<String>(
-                  value: 'round',
-                  title: Text('圆润'),
-                  subtitle: Text('大圆角（搜索框与歌曲行）'),
-                ),
-              ],
-            ),
-          ),
           header('动效'),
           SwitchListTile(
             title: const Text('动效'),
